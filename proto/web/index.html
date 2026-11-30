@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>室内布线自动化 · 2D/3D</title>
+<style>
+  :root{--bg:#eef1f4;--panel:#fff;--line:#dee2e6;--text:#212529;--muted:#868e96;
+        --power:#d9480f;--signal:#1971c2;--comm:#2f9e44;--ground:#868e96;--sel:#f59f00}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Microsoft YaHei","Segoe UI",sans-serif;background:var(--bg);color:var(--text);
+       height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  header{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font-size:13.5px;margin:0;font-weight:600;white-space:nowrap}
+  header .sub{font-size:11px;color:var(--muted);max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sp{flex:1}
+  button{font-family:inherit;font-size:12px;padding:5px 10px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer}
+  button:hover{background:#f8f9fa}
+  button.primary{background:#1971c2;border-color:#1971c2;color:#fff}
+  button.on{background:#e7f5ff;border-color:#74c0fc;color:#1864ab}
+  main{flex:1;display:flex;min-height:0}
+  aside{width:350px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:11px}
+  aside.wide{width:460px}
+  section.view{flex:1;position:relative;min-width:0;background:
+    linear-gradient(0deg,rgba(0,0,0,.03) 1px,transparent 1px) 0 0/24px 24px,
+    linear-gradient(90deg,rgba(0,0,0,.03) 1px,transparent 1px) 0 0/24px 24px,#fbfcfd}
+  canvas{display:block;width:100%;height:100%;cursor:grab}
+  canvas.drag{cursor:grabbing}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+  .card{border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+  .card .k{font-size:10.5px;color:var(--muted)} .card .v{font-size:18px;font-weight:600}
+  .sect{font-size:12px;font-weight:600;margin:12px 0 6px;color:#495057;display:flex;justify-content:space-between;align-items:center}
+  .sect a{font-weight:400;font-size:11px;color:#1971c2;cursor:pointer}
+  label.chk{display:flex;align-items:center;gap:6px;font-size:12px;padding:2px 0;cursor:pointer}
+  .dot{width:10px;height:10px;border-radius:3px;display:inline-block}
+  .tray{margin-bottom:7px} .tray .name{font-size:11px;color:#495057;display:flex;justify-content:space-between}
+  .bar{height:6px;background:#e9ecef;border-radius:4px;overflow:hidden;margin-top:3px}
+  .bar>i{display:block;height:100%;background:#4dabf7}
+  .bar>i.warn{background:#f59f00} .bar>i.bad{background:#e03131}
+  .viol{border:1px solid var(--line);border-left-width:3px;border-radius:6px;padding:5px 7px;margin-bottom:5px;font-size:11.5px}
+  .viol.hard{border-left-color:#c92a2a} .viol.soft{border-left-color:#e67700} .viol.advisory{border-left-color:#1864ab}
+  .legend{position:absolute;left:12px;bottom:12px;background:rgba(255,255,255,.95);border:1px solid var(--line);
+    border-radius:8px;padding:7px 10px;font-size:11px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:80%}
+  .hint{position:absolute;right:12px;bottom:12px;font-size:11px;color:var(--muted);background:rgba(255,255,255,.9);
+    padding:4px 8px;border-radius:6px}
+  .toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#212529;color:#fff;
+    padding:5px 12px;border-radius:6px;font-size:12px;opacity:0;transition:.2s;pointer-events:none}
+  .toast.show{opacity:.92}
+  .panel-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}
+  .panel-head .t{font-size:14px;font-weight:600}
+  .panel-head .c{font-size:11px;color:var(--muted)}
+  .kv{display:grid;grid-template-columns:70px 1fr;gap:4px 8px;font-size:12px;margin:8px 0}
+  .kv .k{color:var(--muted)}
+  .boards{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+  .boards button{padding:3px 7px;font-size:11px}
+  table.grid{border-collapse:collapse;font-size:8.5px;font-family:Consolas,monospace}
+  table.grid td{width:14px;height:13px;text-align:center;border:1px solid #e9ecef;color:#adb5bd}
+  table.grid td.used{color:#fff;font-weight:700;cursor:pointer}
+  table.grid td.sel{outline:2px solid var(--sel);outline-offset:-2px}
+  .nets{font-size:11.5px;line-height:1.5}
+  .net-row{padding:4px 6px;border:1px solid var(--line);border-radius:6px;margin-bottom:4px;cursor:pointer}
+  .net-row:hover{background:#f8f9fa}
+  .net-row.sel{border-color:var(--sel);background:#fff9db}
+  .net-row .m{color:var(--muted);font-size:10.5px}
+  .tag{display:inline-block;padding:0 5px;border-radius:8px;font-size:10px;border:1px solid var(--line);color:#495057}
+  .tag.floor{background:#fff3bf;border-color:#ffe066}
+  .tag.overhead{background:#e7f5ff;border-color:#a5d8ff}
+  /* 设备版面 */
+  .face{border:1px solid #adb5bd;border-radius:4px;background:linear-gradient(#f8f9fa,#e9ecef);
+        padding:6px;margin:6px 0 2px;position:relative}
+  .face .fname{font-size:10px;color:#495057;margin-bottom:4px;display:flex;justify-content:space-between}
+  .face .zero{display:flex;gap:1px;flex-wrap:wrap;margin:3px 0}
+  .face .zero i{width:9px;height:9px;background:#dee2e6;border-radius:1px;display:block}
+  .face .zero i.on{cursor:pointer}
+  .face .layer{display:flex;align-items:center;gap:4px;margin:2px 0}
+  .face .layer .lb{font-size:9px;color:#868e96;width:26px}
+  .face .slot{flex:1;height:16px;border:1px solid #ced4da;border-radius:2px;background:#fff;
+              font-size:8.5px;color:#adb5bd;display:flex;align-items:center;justify-content:center}
+  .face .slot.ri{background:#fff4e6;border-color:#ffc078}
+  .face .slot.br{background:#e7f5ff;border-color:#a5d8ff}
+  .face .sides{display:flex;justify-content:space-between;margin-top:4px}
+  .face .side{font-size:9px;color:#495057;border:1px dashed #adb5bd;padding:2px 4px;border-radius:3px;cursor:pointer}
+  /* 弹窗 */
+  .modal{position:fixed;inset:0;background:rgba(33,37,41,.45);display:none;align-items:center;justify-content:center;z-index:50}
+  .modal.show{display:flex}
+  .modal .box{background:#fff;width:min(900px,92vw);height:min(78vh,760px);border-radius:10px;display:flex;flex-direction:column;overflow:hidden}
+  .modal .hd{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .modal .hd .t{font-weight:600;font-size:14px} .modal .hd .sp{flex:1}
+  .modal .tabs{display:flex;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line)}
+  .modal .bd{flex:1;overflow:auto;padding:14px 16px;font-size:13px;line-height:1.65}
+  .modal table{border-collapse:collapse;width:100%;font-size:12px;margin:6px 0 14px}
+  .modal th,.modal td{border-bottom:1px solid #e9ecef;padding:5px 7px;text-align:left;vertical-align:top}
+  .modal th{background:#f8f9fa}
+  .modal code{background:#f1f3f5;padding:1px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:12px}
+  .modal h4{margin:14px 0 4px;font-size:13px}
+  .pill{display:inline-block;padding:1px 7px;border-radius:9px;font-size:10.5px;margin-right:4px}
+  .pill.hard{background:#ffe3e3;color:#c92a2a}.pill.soft{background:#fff3bf;color:#e67700}.pill.advisory{background:#e7f5ff;color:#1864ab}
+</style>
+</head>
+<body>
+<header>
+  <h1>铁路电务机械室 · 室内布线</h1>
+  <span class="sub" id="inputs">—</span>
+  <span class="sp"></span>
+  <button id="btn2d" class="on">2D</button>
+  <button id="btn3d">3D</button>
+  <button id="btnBundle" class="on">线束</button>
+  <button id="btnGhost">透明柜</button>
+  <button id="btnTop">俯视</button>
+  <button id="btnRules">规则库</button>
+  <button id="btnTerms">端子与编号</button>
+  <button id="btnNames">设备命名</button>
+  <button onclick="location.href='/report'">校验报告</button>
+  <button class="primary" id="btnRun">重新计算</button>
+</header>
+<main>
+  <aside id="aside"><div id="side"></div></aside>
+  <section class="view">
+    <canvas id="cv"></canvas>
+    <div class="legend" id="legend"></div>
+    <div class="hint" id="hint">滚轮缩放 · 拖动平移 · 双击复位 · 点柜看端子 · 点线看线缆</div>
+    <div class="toast" id="toast"></div>
+  </section>
+</main>
+
+<div class="modal" id="modal">
+  <div class="box">
+    <div class="hd"><span class="t" id="mTitle">说明</span><span class="sp"></span>
+      <button onclick="closeModal()">关闭</button></div>
+    <div class="tabs" id="mTabs"></div>
+    <div class="bd" id="mBody"></div>
+  </div>
+</div>
+
+<script>
+const COLORS={power:"#d9480f",signal:"#1971c2",comm:"#2f9e44",ground:"#868e96"};
+const NAMES={power:"电源",signal:"信号",comm:"通信",ground:"接地"};
+const KIND={normal:"普通",ring:"电源环连",drain:"排流线"};
+const RT={overhead:"上走线架",floor:"地面走线槽",wall:"沿墙线槽",riser:"柜顶引下"};
+let STATE=null,CATALOG=null,RULES=null;
+let ghost=false;
+let mode="2d",bundleMode=true,visible={power:true,signal:true,comm:true,ground:true};
+let rtVisible={overhead:true,floor:true,wall:true};
+let view={scale:1,tx:0,ty:0},bbox=null;
+let selCab=null,selNet=null,selBoard=null,selBundle=null,modelOf={};
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+const el=id=>document.getElementById(id);
+
+/* ---------------- 坐标 ---------------- */
+function bboxOf(st){let a=1e9,b=1e9,c=-1e9,d=-1e9;
+  for(const r of st.rooms)for(const p of r.polygon){a=Math.min(a,p[0]);b=Math.min(b,p[1]);c=Math.max(c,p[0]);d=Math.max(d,p[1]);}
+  return {minx:a,miny:b,maxx:c,maxy:d};}
+function fit(){
+  const dpr=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  cv.width=w*dpr;cv.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  if(!bbox)return;
+  if(mode==="2d"){
+    const pad=36;
+    view.scale=Math.min((w-pad*2)/(bbox.maxx-bbox.minx),(h-pad*2)/(bbox.maxy-bbox.miny));
+    view.tx=(w-(bbox.maxx-bbox.minx)*view.scale)/2-bbox.minx*view.scale;
+    view.ty=(h-(bbox.maxy-bbox.miny)*view.scale)/2;
+  }else{
+    fit3D();
+  }
+}
+const T2=(x,y)=>[x*view.scale+view.tx,(bbox.maxy-y)*view.scale+view.ty];
+let cam={yaw:-38,pitch:26,zscale:1};
+function projRaw(x,y,z){
+  const cx=(bbox.minx+bbox.maxx)/2, cy=(bbox.miny+bbox.maxy)/2;
+  const ya=cam.yaw*Math.PI/180, pi=cam.pitch*Math.PI/180;
+  const dx=x-cx, dy=y-cy;
+  const rx=dx*Math.cos(ya)-dy*Math.sin(ya);
+  const ry=dx*Math.sin(ya)+dy*Math.cos(ya);
+  return [rx, ry*Math.sin(pi)-(z*cam.zscale)*Math.cos(pi)];
+}
+function P3(x,y,z){const q=projRaw(x,y,z);return [q[0]*view.scale+view.tx,q[1]*view.scale+view.ty];}
+const toWorld=(sx,sy)=>[(sx-view.tx)/view.scale+bbox.minx,bbox.maxy-(sy-view.ty)/view.scale];
+
+function fit3D(){
+  const w=cv.clientWidth,h=cv.clientHeight,pad=46;
+  const zTop=Math.max(3000,...STATE.trays.map(t=>t.elevation));
+  const pts=[];
+  for(const r of STATE.rooms)for(const p of r.polygon)for(const z of [0,zTop])pts.push(projRaw(p[0],p[1],z));
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const q of pts){x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1]);}
+  view.scale=Math.min((w-pad*2)/Math.max(1,x1-x0),(h-pad*2)/Math.max(1,y1-y0));
+  view.tx=(w-(x0+x1)*view.scale)/2;
+  view.ty=(h-(y0+y1)*view.scale)/2;
+}
+function recenter3D(){
+  if(!STATE)return;
+  const w=cv.clientWidth,h=cv.clientHeight;
+  const zTop=Math.max(3000,...STATE.trays.map(t=>t.elevation));
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const r of STATE.rooms)for(const p of r.polygon)for(const z of [0,zTop]){
+    const q=projRaw(p[0],p[1],z);
+    x0=Math.min(x0,q[0]);x1=Math.max(x1,q[0]);y0=Math.min(y0,q[1]);y1=Math.max(y1,q[1]);
+  }
+  view.tx=(w-(x0+x1)*view.scale)/2;
+  view.ty=(h-(y0+y1)*view.scale)/2;
+}
+
+/* ---------------- 绘制 ---------------- */
+function draw(){
+  if(!STATE)return;
+  ctx.clearRect(0,0,cv.clientWidth,cv.clientHeight);
+  mode==="2d"?draw2D():draw3D();
+  const h=document.getElementById("hint");
+  if(h){
+    h.textContent = mode==="2d"
+      ? (bundleMode
+         ? "线束视图：同一走线架上的同类线合并成一条粗线（数字=根数）；切「逐根」看单根路径"
+         : "逐根视图：每根线按车道错开绘制；滚轮放大可分辨")
+      : "3D：右键拖动（或 Shift+左键）旋转 · 左键平移 · 滚轮缩放 · 双击复位";
+  }
+}
+
+function trayVisible(t){return rtVisible[t.route_type||"overhead"]!==false;}
+
+function draw2D(){
+  const st=STATE,P=T2;
+  for(const r of st.rooms){
+    ctx.beginPath();r.polygon.forEach((p,i)=>{const q=P(p[0],p[1]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
+    ctx.closePath();ctx.fillStyle="#f8f9fa";ctx.fill();ctx.strokeStyle="#495057";ctx.lineWidth=1.3;ctx.stroke();
+    const cx=r.polygon.reduce((a,p)=>a+p[0],0)/r.polygon.length,cy=r.polygon.reduce((a,p)=>a+p[1],0)/r.polygon.length;
+    const q=P(cx,cy);ctx.fillStyle="#adb5bd";ctx.font="12px Microsoft YaHei";ctx.textAlign="center";
+    ctx.fillText(r.name,q[0],q[1]-90*view.scale);
+  }
+  for(const pn of st.penetrations){
+    const a=P(pn.x-pn.w/2,pn.y+pn.h/2);
+    ctx.setLineDash([4,3]);ctx.strokeStyle="#f59f00";ctx.lineWidth=1;
+    ctx.strokeRect(a[0],a[1],pn.w*view.scale,pn.h*view.scale);ctx.setLineDash([]);
+  }
+  for(const t of st.trays){
+    if(!trayVisible(t))continue;
+    const floor=(t.route_type==="floor");
+    ctx.beginPath();t.points.forEach((p,i)=>{const q=P(p[0],p[1]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
+    ctx.strokeStyle=floor?"#f1e3b3":"#e9ecef";ctx.lineWidth=floor?7:9;ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();
+    ctx.strokeStyle=floor?"#c9a227":"#adb5bd";ctx.lineWidth=1;
+    ctx.setLineDash(floor?[3,3]:[6,4]);ctx.stroke();ctx.setLineDash([]);
+    const mid=t.points[Math.floor(t.points.length/2)],q=P(mid[0],mid[1]);
+    ctx.fillStyle=floor?"#b08900":"#868e96";ctx.font="9px Microsoft YaHei";ctx.textAlign="center";
+    ctx.fillText(`${t.id}${floor?"（地面）":""}`,q[0],q[1]-6);
+  }
+
+  if(bundleMode){
+    const placed=[];
+    for(const b of (st.bundles||[])){
+      if(!visible[b.cls])continue;
+      const tray=st.trays.find(t=>t.id===b.tray);
+      if(tray&&!trayVisible(tray))continue;
+      // 线束画"实际被占用的那些段"，与逐根路径一致，不会出现"线束走了整条架、单根只走一段"
+      const segs=(b.segs&&b.segs.length)?b.segs:[[b.points[0],b.points[b.points.length-1]]];
+      let longest=null,llen=-1,labelPt=null;
+      ctx.strokeStyle=COLORS[b.cls];ctx.lineWidth=Math.min(9,2.2+Math.log2(b.count+1)*1.6);
+      ctx.globalAlpha=.85;ctx.lineCap="round";ctx.lineJoin="round";
+      for(const sg of segs){
+        const a=P(sg[0][0],sg[0][1]),c=P(sg[1][0],sg[1][1]);
+        ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(c[0],c[1]);ctx.stroke();
+        const len=Math.hypot(c[0]-a[0],c[1]-a[1]);
+        if(len>llen){llen=len;longest=[a,c];labelPt=[(a[0]+c[0])/2,(a[1]+c[1])/2];}
+      }
+      ctx.globalAlpha=1;
+      if(labelPt)labelAt([labelPt],`${NAMES[b.cls]} ×${b.count}`,COLORS[b.cls],placed);
+    }
+  }else{
+    const rs2=[...st.routes].sort((a,b)=>(a.net===selNet?1:0)-(b.net===selNet?1:0));
+    for(const r of rs2){
+      if(!visible[r.cls])continue;
+      if(!routeRtVisible(r))continue;
+      const dim=selCab&&r.src!==selCab&&r.dst!==selCab,hi=selNet===r.net;
+      ctx.beginPath();r.points.forEach((p,i)=>{const q=P(p[0],p[1]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
+      ctx.strokeStyle=COLORS[r.cls]||"#343a40";ctx.lineWidth=hi?2.8:1.3;
+      ctx.globalAlpha=hi?1:(dim?0.1:0.75);ctx.lineJoin="round";ctx.stroke();ctx.globalAlpha=1;
+    }
+  }
+  for(const c of st.cabinets){
+    const a=P(c.x,c.y+c.d);
+    ctx.fillStyle=selCab===c.id?"#fff3bf":"#e7f5ff";
+    ctx.strokeStyle=selCab===c.id?"#f59f00":"#1c7ed6";ctx.lineWidth=selCab===c.id?1.8:0.9;
+    ctx.fillRect(a[0],a[1],c.w*view.scale,c.d*view.scale);
+    ctx.strokeRect(a[0],a[1],c.w*view.scale,c.d*view.scale);
+    const q=P(c.x+c.w/2,c.y+c.d/2);
+    ctx.fillStyle="#1864ab";ctx.font="9px Microsoft YaHei";ctx.textAlign="center";ctx.textBaseline="middle";
+    if(c.w*view.scale>13)ctx.fillText(c.code,q[0],q[1]);
+    ctx.fillStyle="#495057";ctx.font="7.5px Microsoft YaHei";ctx.textBaseline="bottom";
+    if(view.scale>0.05)ctx.fillText(c.name,q[0],a[1]-1);
+  }
+  ctx.textBaseline="alphabetic";
+}
+
+/* 标签避让：同一位置逐级下移/右移，直到不与已放置标签相交 */
+function labelAt(pts,text,color,placed){
+  const n=pts.length,mid=pts[Math.floor(n/2)];
+  const w=ctx.measureText(text).width+18,h=15;
+  const offsets=[[0,-14],[0,14],[0,-30],[0,30],[0,-46],[0,46],[0,-62]];
+  let pos=null;
+  for(const [dx,dy] of offsets){
+    const box={x:mid[0]+4+dx,y:mid[1]-16+dy,w,h};
+    if(!placed.some(r=>box.x<r.x+r.w&&box.x+box.w>r.x&&box.y<r.y+r.h&&box.y+box.h>r.y)){pos=box;break;}
+  }
+  if(!pos)pos={x:mid[0]+4,y:mid[1]-16,w,h};
+  placed.push(pos);
+  ctx.fillStyle="rgba(255,255,255,.95)";ctx.fillRect(pos.x,pos.y,pos.w,pos.h);
+  ctx.strokeStyle=color;ctx.lineWidth=1;ctx.strokeRect(pos.x,pos.y,pos.w,pos.h);
+  ctx.fillStyle=color;ctx.font="10px Microsoft YaHei";ctx.textAlign="left";ctx.textBaseline="middle";
+  ctx.fillText(text,pos.x+5,pos.y+pos.h/2+0.5);
+}
+
+function depthAt(x,y){
+  const cx=(bbox.minx+bbox.maxx)/2, cy=(bbox.miny+bbox.maxy)/2;
+  const ya=cam.yaw*Math.PI/180;
+  return (x-cx)*Math.sin(ya)+(y-cy)*Math.cos(ya);
+}
+function drawCab3D(c){
+  const corners=[[c.x,c.y],[c.x+c.w,c.y],[c.x+c.w,c.y+c.d],[c.x,c.y+c.d]];
+  const base=corners.map(p=>P3(p[0],p[1],0)),top=corners.map(p=>P3(p[0],p[1],c.h));
+  const sel=selCab===c.id;
+  for(let i=0;i<4;i++){
+    const j=(i+1)%4;
+    ctx.beginPath();ctx.moveTo(base[i][0],base[i][1]);ctx.lineTo(base[j][0],base[j][1]);
+    ctx.lineTo(top[j][0],top[j][1]);ctx.lineTo(top[i][0],top[i][1]);ctx.closePath();
+    const front=(c.facing==="S"&&i===0)||(c.facing==="N"&&i===2);
+    ctx.fillStyle=sel?`rgba(255,243,191,${ghost?0.45:0.95})`
+      :(front?`rgba(231,245,255,${ghost?0.22:0.95})`:`rgba(215,235,250,${ghost?0.18:0.85})`);
+    ctx.fill();
+    ctx.strokeStyle=sel?"#f59f00":"#adb5bd";ctx.lineWidth=sel?1.2:0.7;ctx.stroke();
+  }
+  ctx.beginPath();top.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
+  ctx.fillStyle=sel?`rgba(255,236,153,${ghost?0.4:0.95})`:`rgba(224,240,255,${ghost?0.22:0.95})`;
+  ctx.fill();ctx.strokeStyle="#adb5bd";ctx.stroke();
+  const q=P3(c.x+c.w/2,c.y+c.d/2,c.h);
+  ctx.fillStyle="#1864ab";ctx.font="9px Microsoft YaHei";ctx.textAlign="center";
+  ctx.fillText(c.code,q[0],q[1]-3);
+  if(view.scale>0.06){ctx.fillStyle="#495057";ctx.font="7.5px Microsoft YaHei";ctx.fillText(c.name,q[0],q[1]+9);}
+}
+function draw3D(){
+  const st=STATE;
+  for(const r of st.rooms){
+    ctx.beginPath();r.polygon.forEach((p,i)=>{const q=P3(p[0],p[1],0);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
+    ctx.closePath();ctx.fillStyle="rgba(248,249,250,.92)";ctx.fill();ctx.strokeStyle="#adb5bd";ctx.lineWidth=1;ctx.stroke();
+  }
+  const items=[];
+  // 走线架：按"段"入队，参与统一深度排序（不再整体压在最上层）
+  for(const t of st.trays){
+    if(!trayVisible(t))continue;
+    const floor=(t.route_type==="floor");
+    const color=floor?"rgba(201,162,39,.85)":(t.allowed.includes("power")?"rgba(217,72,15,.5)":"rgba(25,113,194,.45)");
+    for(let i=0;i<t.points.length-1;i++){
+      const a=t.points[i],b=t.points[i+1];
+      const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+      items.push({d:depthAt(mid[0],mid[1]),draw:()=>{
+        const p1=P3(a[0],a[1],t.elevation),p2=P3(b[0],b[1],t.elevation);
+        ctx.beginPath();ctx.moveTo(p1[0],p1[1]);ctx.lineTo(p2[0],p2[1]);
+        ctx.strokeStyle=color;ctx.lineWidth=floor?5:7;ctx.lineCap="round";ctx.stroke();
+        ctx.strokeStyle="rgba(255,255,255,.75)";ctx.lineWidth=1.2;ctx.stroke();
+      }});
+      if(!floor){
+        items.push({d:depthAt(mid[0],mid[1])-1,draw:()=>{
+          const p0=P3(a[0],a[1],0),p1=P3(a[0],a[1],t.elevation);
+          ctx.setLineDash([2,4]);ctx.strokeStyle="rgba(134,142,150,.4)";ctx.lineWidth=.7;
+          ctx.beginPath();ctx.moveTo(p0[0],p0[1]);ctx.lineTo(p1[0],p1[1]);ctx.stroke();ctx.setLineDash([]);
+        }});
+      }
+    }
+    const pt=t.points[0];
+    items.push({d:depthAt(pt[0],pt[1])+2,draw:()=>{
+      const q=P3(pt[0],pt[1],t.elevation);
+      ctx.fillStyle="#495057";ctx.font="9px Microsoft YaHei";ctx.textAlign="left";
+      ctx.fillText(t.id+" "+(t.elevation/1000).toFixed(1)+"m",q[0]+4,q[1]-5);
+    }});
+  }
+  // 柜体
+  for(const c of st.cabinets)items.push({d:depthAt(c.x+c.w/2,c.y+c.d/2),draw:()=>drawCab3D(c)});
+  // 线缆：逐段入队，和柜体/走线架一起排序 => 遮挡正确
+  for(const r of st.routes){
+    if(!visible[r.cls]||!r.pts3||r.pts3.length<2)continue;
+    if(!routeRtVisible(r))continue;
+    const dim=selCab&&r.src!==selCab&&r.dst!==selCab;
+    const hi=selNet===r.net;
+    const alpha=hi?1:(dim?0.10:0.7);
+    for(let i=0;i<r.pts3.length-1;i++){
+      const a=r.pts3[i],b=r.pts3[i+1];
+      const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,mz=(a[2]+b[2])/2;
+      const d=depthAt(mx,my)+(hi?1e6:0);
+      items.push({d,draw:()=>{
+        const p1=P3(a[0],a[1],a[2]),p2=P3(b[0],b[1],b[2]);
+        ctx.beginPath();ctx.moveTo(p1[0],p1[1]);ctx.lineTo(p2[0],p2[1]);
+        ctx.strokeStyle=COLORS[r.cls]||"#343a40";
+        ctx.lineWidth=hi?2.8:1.1;ctx.globalAlpha=alpha;ctx.stroke();ctx.globalAlpha=1;
+      }});
+    }
+  }
+  items.sort((a,b)=>a.d-b.d);
+  for(const it of items)it.draw();
+}
+
+function routeRtVisible(r){
+  if(!r.path)return true;
+  return r.path.some(p=>p.type==="riser"?true:rtVisible[p.type]!==false);
+}
+
+/* ---------------- 侧栏 ---------------- */
+function cabName(id){const c=STATE.cabinets.find(x=>x.id===id);return c?`${c.name}(${c.code})`:id;}
+function modelOfCab(c){const t=(CATALOG&&CATALOG.types&&CATALOG.types[c.name])||null;
+  const ms=t?t.models:[];const id=modelOf[c.id]||(ms[0]&&ms[0].id);return ms.find(m=>m.id===id)||ms[0]||null;}
+
+function renderSide(){
+  const st=STATE,aside=el("aside"),box=el("side");
+  if(selCab)return renderCabinet(st,aside,box);
+  if(selBundle)return renderBundle(st,aside,box);
+  if(selNet)return renderNet(st,aside,box);
+  aside.classList.remove("wide");
+  const s=st.stats;
+  const cards=[["线缆",s.nets],["已布线",s.routed],["总长 m",s.length_m],["硬性违规",s.hard],
+               ["端子",s.terminals],["端子板",s.boards]];
+  const trays=st.trays.filter(trayVisible).map(t=>{
+    const pct=((t.load_ratio||0)/(t.fill_limit||0.4))*100,k=pct>100?"bad":(pct>80?"warn":"");
+    return `<div class="tray"><div class="name"><span>${t.id} <span class="tag ${t.route_type}">${RT[t.route_type]||""}</span></span>
+      <span>${t.width}×${t.height}</span></div><div class="bar"><i class="${k}" style="width:${Math.min(100,pct)}%"></i></div></div>`;}).join("");
+  const v=st.violations;
+  box.innerHTML=`<div class="cards">${cards.map(([k,x])=>`<div class="card"><div class="k">${k}</div><div class="v">${x}</div></div>`).join("")}</div>
+    <div class="sect">线类显示</div>
+    ${Object.keys(NAMES).map(k=>`<label class="chk"><input type="checkbox" ${visible[k]?"checked":""} onchange="visible['${k}']=this.checked;draw()">
+      <span class="dot" style="background:${COLORS[k]}"></span>${NAMES[k]}</label>`).join("")}
+    <div class="sect">走线方式</div>
+    ${Object.keys(RT).filter(k=>k!=="riser").map(k=>`<label class="chk"><input type="checkbox" ${rtVisible[k]?"checked":""}
+      onchange="rtVisible['${k}']=this.checked;draw()">${RT[k]}</label>`).join("")}
+    <div class="sect">走线架负载</div>${trays}
+    <div class="sect">校验结果 <a onclick="location.href='/report'">完整报告</a></div>
+    ${v.length?v.slice(0,25).map(x=>`<div class="viol ${x.severity}"><b>${x.rule_id} ${x.title}</b>
+      <div>${x.detail}</div></div>`).join(""):"<div style='font-size:12px;color:#2f9e44'>未发现违规</div>"}`;
+}
+
+function renderCabinet(st,aside,box){
+  const c=st.cabinets.find(x=>x.id===selCab);
+  const boards=c.boards||[];
+  if(!selBoard||!boards.some(b=>b.id===selBoard))selBoard=boards[0]?boards[0].id:null;
+  const board=boards.find(b=>b.id===selBoard);
+  const model=modelOfCab(c);
+  aside.classList.add("wide");
+  const nets=Object.entries(c.terminals||{});
+  const grid=board?boardGrid(c,board):"";
+  const face=model?faceplate(c,model,boards):"";
+  const ms=(CATALOG&&CATALOG.types&&CATALOG.types[c.name]&&CATALOG.types[c.name].models)||[];
+  box.innerHTML=`
+    <div class="panel-head"><div><div class="t">${c.name} <span class="c">${c.code} · ${c.id}</span></div>
+      <div class="c">${c.w}×${c.d}×${c.h}mm · 在用端子 ${nets.length} 个 · 板 ${boards.length} 块</div></div></div>
+    <button onclick="selCab=null;selBoard=null;selNet=null;renderSide();draw()">← 返回总览</button>
+    <div class="sect">设备版面 ${ms.length>1?`<select onchange="modelOf['${c.id}']=this.value;renderSide()" style="font-size:11px">
+      ${ms.map(m=>`<option value="${m.id}" ${m.id===(model&&model.id)?"selected":""}>${m.name}</option>`).join("")}</select>`:
+      `<span style="font-weight:400;font-size:10.5px;color:#868e96">${model?model.name:""}</span>`}</div>
+    ${face}
+    <div class="sect">端子板 <span style="font-weight:400;font-size:10.5px;color:#868e96">点色块看该端子接的线</span></div>
+    <div class="boards">${boards.map(b=>`<button class="${b.id===selBoard?"on":""}" onclick="selBoard='${b.id}';renderSide()">
+      ${b.id} · ${b.layout} · ${b.used}/${b.count}</button>`).join("")}</div>
+    ${grid}
+    <div class="sect">本柜在用端子</div>
+    <div class="nets">${nets.length?nets.map(([key,ids])=>`<div class="net-row ${ids.includes(selNet)?"sel":""}" onclick="pickNet('${ids[0]}')">
+      <span style="font-weight:600">${key}</span> <span class="m">${ids.map(id=>{const r=st.routes.find(x=>x.net===id);
+        return r?`${id}·${NAMES[r.cls]}`:id}).join(" / ")}</span></div>`).join(""):"<div class='m' style='color:#868e96;font-size:11px'>无</div>"}</div>`;
+}
+
+function boardGrid(c,board){
+  const rows=[];
+  for(let r=1;r<=board.rows;r++){
+    let tr="<tr>";
+    for(let col=1;col<=board.cols;col++){
+      let key,seq;
+      if(board.kind==="side"){seq=(col-1)*board.rows+(r-1);key=`${board.id}${String(col).padStart(2,"0")}-${String(r).padStart(2,"0")}`;}
+      else if(board.kind==="zero"){seq=(r-1)*board.cols+(col-1)+1;key=`${board.id}-${seq}`;}
+      else {seq=r-1;key=`${board.id}-${r}`;}
+      const ids=(c.terminals||{})[key];
+      let bg="transparent",cls="";
+      if(ids&&ids.length){
+        const r0=STATE.routes.find(x=>x.net===ids[0]);
+        bg=COLORS[r0?r0.cls:"signal"];cls="used";
+        if(selNet&&ids.includes(selNet))cls+=" sel";
+      }
+      tr+=`<td class="${cls}" style="background:${bg}" title="${key}${ids?"："+ids.join("/"):""}"
+        ${ids?`onclick="pickTerm('${key}')"`:""}>${board.kind==="side"?String(r):seq}</td>`;
+    }
+    rows.push(tr+"</tr>");
+  }
+  return `<table class="grid">${rows.join("")}</table>`;
+}
+
+function pickTerm(key){
+  const c=STATE.cabinets.find(x=>x.id===selCab);
+  const ids=((c.terminals||{})[key])||[];
+  if(ids.length)selNet=ids[0];
+  renderSide();draw();
+}
+
+function faceplate(c,model,boards){
+  let h=`<div class="face"><div class="fname"><span>${model.name}</span><span>${model.id}</span></div>`;
+  const zero=boards.filter(b=>b.kind==="zero");
+  const zeroHtml=(b)=>{
+    let s=`<div style="font-size:9px;color:#868e96">${b.id} 零层端子（2×18）</div><div class="zero">`;
+    for(let i=1;i<=b.count;i++){
+      const key=`${b.id}-${i}`,ids=(c.terminals||{})[key];
+      const r0=ids&&STATE.routes.find(x=>x.net===ids[0]);
+      s+=`<i style="background:${ids?(COLORS[r0?r0.cls:"signal"]):"#dee2e6"}" class="${ids?"on":""}"
+           title="${key}${ids?"："+ids.join("/"):""}" ${ids?`onclick="pickTerm('${key}')"`:""}></i>`;
+    }
+    return s+"</div>";
+  };
+  if(model.zero==="top"&&zero.length)h+=zeroHtml(zero[0]);
+  const isPanel=model.style==="panel";
+  for(let L=model.layers;L>=1;L--){
+    h+=`<div class="layer"><span class="lb">${L}层</span>`;
+    for(let s=1;s<=model.slots;s++){
+      const label=isPanel?`断路器 ${L}-${s}`:(model.style==="terminal_rows"?`端子排 ${L}-${s}`:`组合 ${L}-${s}`);
+      h+=`<div class="slot ${isPanel?"br":"ri"}">${label}</div>`;
+    }
+    h+="</div>";
+  }
+  if(model.zero==="bottom"&&zero.length)h+=zeroHtml(zero[0]);
+  const sides=boards.filter(b=>b.kind==="side");
+  if(sides.length){
+    h+=`<div class="sides">${sides.map(b=>`<div class="side" onclick="selBoard='${b.id}';renderSide()">
+      ${b.id} 板 · ${b.layout} · ${b.used}/${b.count}</div>`).join("")}</div>`;
+  }
+  return h+"</div>";
+}
+
+function renderBundle(st,aside,box){
+  const b=selBundle;aside.classList.remove("wide");
+  const list=b.nets.map(id=>{const r=st.routes.find(x=>x.net===id);if(!r)return "";
+    return `<div class="net-row ${selNet===id?"sel":""}" onclick="pickNet('${id}')">
+      <span style="font-weight:600">${id}</span> <span class="m">${cabName(r.src).split("(")[0]} → ${cabName(r.dst).split("(")[0]} · ${r.length_m}m</span></div>`;}).join("");
+  box.innerHTML=`<div class="panel-head"><div><div class="t">${b.tray} ${NAMES[b.cls]}线束 ×${b.count}</div>
+    <div class="c">点线号看单根路径</div></div></div>
+    <button onclick="selBundle=null;renderSide();draw()">← 返回总览</button>
+    <div class="nets" style="margin-top:8px">${list}</div>`;
+}
+
+function renderNet(st,aside,box){
+  const r=st.routes.find(x=>x.net===selNet);aside.classList.remove("wide");
+  const path=(r.path||[]).map(p=>`<span class="tag ${p.type}">${p.label} ${p.length_m}m</span>`).join(" → ");
+  box.innerHTML=`<div class="panel-head"><div><div class="t">${r.net} <span class="c">${KIND[r.kind]||""}</span></div>
+    <div class="c">${r.note||""}</div></div></div>
+    <button onclick="selNet=null;renderSide();draw()">← 返回总览</button>
+    <div class="kv">
+      <div class="k">线类</div><div>${NAMES[r.cls]||r.cls}</div>
+      <div class="k">起点</div><div>${cabName(r.src)} : <b>${r.src_term}</b></div>
+      <div class="k">终点</div><div>${cabName(r.dst)} : <b>${r.dst_term}</b></div>
+      <div class="k">端子编号</div><div style="font-size:10.5px">${r.src_tid} → ${r.dst_tid}</div>
+      <div class="k">长度</div><div>${r.length_m} m</div>
+      <div class="k">拐点</div><div>${r.corners}</div>
+      <div class="k">规格</div><div>${r.core} mm² × ${r.cores} 芯 ${r.shielded?"屏蔽":""}（外径 ${r.od}mm）</div>
+    </div>
+    <div class="sect">走线方式</div><div>${path}</div>`;
+}
+
+/* ---------------- 点击 ---------------- */
+function hitCab2D(sx,sy){const [wx,wy]=toWorld(sx,sy);
+  for(const c of STATE.cabinets)if(wx>=c.x&&wx<=c.x+c.w&&wy>=c.y&&wy<=c.y+c.d)return c.id;return null;}
+function segDist(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy;
+  let t=L2?((px-ax)*dx+(py-ay)*dy)/L2:0;t=Math.max(0,Math.min(1,t));
+  return Math.hypot(px-(ax+t*dx),py-(ay+t*dy));}
+function hitBundle(sx,sy){let best=null,bd=10;
+  for(const b of (STATE.bundles||[])){if(!visible[b.cls])continue;
+    for(const sg of (b.segs||[])){
+      const a=T2(sg[0][0],sg[0][1]),c=T2(sg[1][0],sg[1][1]);
+      const d=segDist(sx,sy,a[0],a[1],c[0],c[1]);
+      if(d<bd){bd=d;best=b;}}}
+  return best;}
+function hitNet(sx,sy){let best=null,bd=mode==="3d"?10:8;
+  for(const r of STATE.routes){if(!visible[r.cls])continue;
+    if(!routeRtVisible(r))continue;
+    const pts = mode==="2d"
+      ? r.points.map(p=>T2(p[0],p[1]))
+      : (r.pts3||[]).map(p=>P3(p[0],p[1],p[2]));
+    for(let i=0;i<pts.length-1;i++){const d=segDist(sx,sy,pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1]);
+      if(d<bd){bd=d;best=r.net;}}}
+  return best;}
+cv.addEventListener("click",e=>{
+  const rc=cv.getBoundingClientRect(),sx=e.clientX-rc.left,sy=e.clientY-rc.top;
+  let cab=null;
+  if(mode==="2d")cab=hitCab2D(sx,sy);
+  else{let bd=26;for(const c of STATE.cabinets){const p=P3(c.x+c.w/2,c.y+c.d/2,c.h/2);
+    const d=Math.hypot(p[0]-sx,p[1]-sy);if(d<bd){bd=d;cab=c.id;}}}
+  if(cab){selCab=cab;selBoard=null;selNet=null;selBundle=null;}
+  else if(bundleMode&&mode==="2d"){const b=hitBundle(sx,sy);if(b){selBundle=b;selCab=null;selNet=null;}}
+  else{const n=hitNet(sx,sy);if(n){selNet=n;selCab=null;selBundle=null;}}
+  renderSide();draw();
+});
+let drag=null,rot=null;
+cv.addEventListener("contextmenu",e=>e.preventDefault());
+cv.addEventListener("mousedown",e=>{
+  if(mode==="3d"&&(e.button===2||e.shiftKey)){
+    rot={x:e.clientX,y:e.clientY,yaw:cam.yaw,pitch:cam.pitch};
+    cv.classList.add("drag");return;
+  }
+  drag={x:e.clientX,y:e.clientY,tx:view.tx,ty:view.ty};cv.classList.add("drag");
+});
+addEventListener("mouseup",()=>{drag=null;rot=null;cv.classList.remove("drag");});
+addEventListener("mousemove",e=>{
+  if(rot){
+    cam.yaw=rot.yaw+(e.clientX-rot.x)*0.32;
+    cam.pitch=Math.max(8,Math.min(78,rot.pitch-(e.clientY-rot.y)*0.22));
+    recenter3D();draw();return;
+  }
+  if(!drag)return;
+  view.tx=drag.tx+(e.clientX-drag.x);view.ty=drag.ty+(e.clientY-drag.y);draw();
+});
+cv.addEventListener("wheel",e=>{e.preventDefault();const f=e.deltaY<0?1.12:1/1.12,rc=cv.getBoundingClientRect();
+  const mx=e.clientX-rc.left,my=e.clientY-rc.top;view.tx=mx-(mx-view.tx)*f;view.ty=my-(my-view.ty)*f;view.scale*=f;draw();},{passive:false});
+cv.addEventListener("dblclick",()=>{cam.yaw=-38;cam.pitch=26;fit();draw();});
+addEventListener("keydown",e=>{
+  if(mode!=="3d")return;
+  const step=e.shiftKey?10:3;
+  if(e.key==="ArrowLeft")cam.yaw-=step;
+  else if(e.key==="ArrowRight")cam.yaw+=step;
+  else if(e.key==="ArrowUp")cam.pitch=Math.min(78,cam.pitch+step);
+  else if(e.key==="ArrowDown")cam.pitch=Math.max(8,cam.pitch-step);
+  else return;
+  e.preventDefault();recenter3D();draw();
+});
+function pickNet(id){selNet=id;selCab=null;selBundle=null;renderSide();draw();}
+
+/* ---------------- 弹窗 ---------------- */
+function openModal(title,tabs){
+  el("mTitle").textContent=title;
+  el("mTabs").innerHTML=tabs.map((t,i)=>`<button class="${i===0?"on":""}" onclick="showTab(${i})">${t.name}</button>`).join("");
+  el("mBody").innerHTML=tabs[0].html;
+  el("modal").classList.add("show");
+  window._tabs=tabs;
+}
+function showTab(i){
+  [...el("mTabs").children].forEach((b,j)=>b.classList.toggle("on",i===j));
+  el("mBody").innerHTML=window._tabs[i].html;
+}
+function closeModal(){el("modal").classList.remove("show");}
+
+function rulesHtml(){
+  const rs=(RULES&&RULES.rules)||[];
+  return `<p>规则阈值在 <code>data/rules.json</code>，改完点「重新计算」生效。标「行业惯例（拟定）」的条款需设计方签认，签认表：<code>out/规则签认表.xlsx</code>。</p>
+    <table><thead><tr><th>ID</th><th>规则</th><th>级别</th><th>阈值</th><th>依据</th></tr></thead><tbody>
+    ${rs.map(r=>`<tr><td>${r.id}</td><td>${r.title}</td><td><span class="pill ${r.severity}">${{hard:"硬性",soft:"提示",advisory:"建议"}[r.severity]}</span></td>
+      <td><code>${JSON.stringify(r.params||{})}</code></td><td style="font-size:11px">${r.clause||""}</td></tr>`).join("")}
+    </tbody></table>`;
+}
+function termsHtml(){
+  const n=(CATALOG&&CATALOG.naming&&CATALOG.naming.terminal)||{};
+  const rows=Object.entries(n).map(([k,v])=>`<tr><td>${{zero:"零层端子",side:"侧面端子",power:"电源端子"}[k]||k}</td>
+    <td><code>${v.pattern}</code></td><td><code>${v.example}</code></td><td style="font-size:11.5px">${v.rule}</td></tr>`).join("");
+  const stats=[["柜体",STATE.stats.cabinets],["端子板",STATE.stats.boards],["端子",STATE.stats.terminals],["线缆",STATE.stats.nets]];
+  return `<h4>三段式编号</h4>
+    <table><thead><tr><th>类型</th><th>格式</th><th>示例</th><th>规则</th></tr></thead><tbody>${rows}</tbody></table>
+    <h4>本工程规模</h4><table><tbody>${stats.map(([k,v])=>`<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</tbody></table>
+    <h4>怎么在界面上看</h4>
+    <p>点柜体 → 右上「设备版面」看到端子位置 → 下方端子板方格：<b>有颜色的格子代表该端子接了线</b>，悬停显示线号，点击跳到那根线。</p>`;
+}
+function namesHtml(){
+  const nm=(CATALOG&&CATALOG.naming)||{};
+  const types=(CATALOG&&CATALOG.types)||{};
+  const rows=Object.entries(types).map(([name,t])=>
+    `<tr><td>${name}</td><td>${(t.models||[]).length}</td><td style="font-size:11px">${(t.models||[]).map(m=>m.name).join("<br>")}</td></tr>`).join("");
+  return `<h4>柜体与线缆命名</h4>
+    <p><b>柜体：</b>${(nm.cabinet||{}).rule||""}，例 <code>${(nm.cabinet||{}).example||""}</code></p>
+    <p><b>线缆：</b>${(nm.cable||{}).rule||""}，例 <code>${(nm.cable||{}).example||""}</code></p>
+    <h4>设备型号库（可切换版面）</h4>
+    <table><thead><tr><th>设备类型</th><th>型号数</th><th>型号</th></tr></thead><tbody>${rows}</tbody></table>
+    <p style="font-size:11.5px;color:#868e96">型号参数在 <code>data/device_models.json</code>；真实项目按院里图块库/厂家样本补全即可，界面里选中柜体后可切型号。</p>`;
+}
+
+el("btnRules").onclick=()=>openModal("规则库",[{name:"规则清单",html:rulesHtml()}]);
+el("btnTerms").onclick=()=>openModal("端子与编号方法",[{name:"端子编号",html:termsHtml()}]);
+el("btnNames").onclick=()=>openModal("设备命名与型号",[{name:"命名规则",html:namesHtml()}]);
+el("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal();});
+
+/* ---------------- 顶部按钮 ---------------- */
+el("btn2d").onclick=()=>{mode="2d";el("btn2d").classList.add("on");el("btn3d").classList.remove("on");fit();draw();};
+el("btn3d").onclick=()=>{mode="3d";el("btn3d").classList.add("on");el("btn2d").classList.remove("on");fit();draw();};
+el("btnBundle").onclick=()=>{bundleMode=!bundleMode;
+  el("btnBundle").classList.toggle("on",bundleMode);
+  el("btnBundle").textContent=bundleMode?"线束":"逐根";draw();renderSide();};
+el("btnGhost").onclick=()=>{ghost=!ghost;el("btnGhost").classList.toggle("on",ghost);draw();};
+el("btnTop").onclick=()=>{
+  if(mode!=="3d"){mode="3d";el("btn3d").classList.add("on");el("btn2d").classList.remove("on");}
+  cam.pitch=72;cam.yaw=-38;fit();draw();
+};
+el("btnRun").onclick=async()=>{
+  const t=el("toast");t.textContent="正在计算…";t.classList.add("show");
+  try{const r=await fetch("/api/run",{method:"POST"});const j=await r.json();
+    if(j.error){t.textContent="失败";}else{render(j);t.textContent="完成";}}
+  catch(err){t.textContent="失败："+err;}
+  setTimeout(()=>t.classList.remove("show"),1100);
+};
+addEventListener("resize",()=>{fit();draw();});
+
+function render(st){
+  STATE=st;bbox=bboxOf(st);
+  el("inputs").textContent=(st.inputs?st.inputs.layout+" + "+st.inputs.nets:"")+
+    (st.meta&&st.meta.project?" · "+st.meta.project:"");
+  el("legend").innerHTML=[...Object.keys(NAMES).map(k=>
+    `<span><span class="dot" style="background:${COLORS[k]}"></span>${NAMES[k]}</span>`),
+    `<span>— 上走线架</span>`,`<span style="color:#c9a227">┈ 地面走线槽</span>`].join("");
+  renderSide();fit();draw();
+}
+
+Promise.all([
+  fetch("/api/state").then(r=>r.json()),
+  fetch("/api/catalog").then(r=>r.json()).catch(()=>null),
+  fetch("/api/rules").then(r=>r.json()).catch(()=>null)
+]).then(([st,cat,rules])=>{CATALOG=cat;RULES=rules;render(st);})
+ .catch(e=>{el("side").innerHTML=`<pre style="color:#c92a2a;font-size:11px">${e}</pre>`;});
+</script>
+</body>
+</html>

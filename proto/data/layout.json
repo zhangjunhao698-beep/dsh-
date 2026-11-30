@@ -1,0 +1,699 @@
+{
+  "units": "mm",
+  "meta": {
+    "project": "某站室内信号设备平面布置（示例工程）",
+    "note": "本文件是原型系统的房间/走线/柜体定义。坐标单位 mm，原点在房间左下角；x 向右，y 向上（平面）。修改本文件即可替换房间，无需改代码。",
+    "version": "1.0"
+  },
+  "rooms": [
+    {
+      "id": "R1",
+      "name": "信号计算机房",
+      "polygon": [
+        [
+          0,
+          0
+        ],
+        [
+          3000,
+          0
+        ],
+        [
+          3000,
+          8000
+        ],
+        [
+          0,
+          8000
+        ]
+      ],
+      "floor": "防静电地板"
+    },
+    {
+      "id": "R2",
+      "name": "信号机械室",
+      "polygon": [
+        [
+          3000,
+          0
+        ],
+        [
+          8500,
+          0
+        ],
+        [
+          8500,
+          8000
+        ],
+        [
+          3000,
+          8000
+        ]
+      ],
+      "floor": "防静电地板"
+    },
+    {
+      "id": "R3",
+      "name": "防雷分线室",
+      "polygon": [
+        [
+          8500,
+          0
+        ],
+        [
+          12000,
+          0
+        ],
+        [
+          12000,
+          8000
+        ],
+        [
+          8500,
+          8000
+        ]
+      ],
+      "floor": "水泥地面"
+    }
+  ],
+  "penetrations": [
+    {
+      "id": "P1",
+      "x": 3000,
+      "y": 4000,
+      "w": 400,
+      "h": 400,
+      "between": [
+        "R1",
+        "R2"
+      ],
+      "sealed": true
+    },
+    {
+      "id": "P2",
+      "x": 8500,
+      "y": 4000,
+      "w": 400,
+      "h": 400,
+      "between": [
+        "R2",
+        "R3"
+      ],
+      "sealed": true
+    },
+    {
+      "id": "P3",
+      "x": 8500,
+      "y": 3400,
+      "w": 300,
+      "h": 300,
+      "between": [
+        "R2",
+        "R3"
+      ],
+      "sealed": true
+    },
+    {
+      "id": "P4",
+      "x": 8500,
+      "y": 3000,
+      "w": 300,
+      "h": 300,
+      "between": [
+        "R2",
+        "R3"
+      ],
+      "sealed": true
+    },
+    {
+      "id": "P5",
+      "x": 3000,
+      "y": 3400,
+      "w": 300,
+      "h": 300,
+      "between": [
+        "R1",
+        "R2"
+      ],
+      "sealed": true
+    },
+    {
+      "id": "P6",
+      "x": 3000,
+      "y": 3000,
+      "w": 300,
+      "h": 300,
+      "between": [
+        "R1",
+        "R2"
+      ],
+      "sealed": true
+    }
+  ],
+  "trays": [
+    {
+      "id": "T-MAIN",
+      "name": "主走线架",
+      "kind": "tray",
+      "elevation": 2800,
+      "width": 300,
+      "height": 100,
+      "allowed": [
+        "signal",
+        "comm"
+      ],
+      "fill_limit": 0.4,
+      "points": [
+        [
+          400,
+          4000
+        ],
+        [
+          3000,
+          4000
+        ],
+        [
+          8500,
+          4000
+        ],
+        [
+          11500,
+          4000
+        ]
+      ],
+      "route_type": "overhead"
+    },
+    {
+      "id": "T-PWR",
+      "name": "电源走线架",
+      "kind": "tray",
+      "elevation": 2400,
+      "width": 200,
+      "height": 80,
+      "allowed": [
+        "power"
+      ],
+      "fill_limit": 0.4,
+      "points": [
+        [
+          10800,
+          6800
+        ],
+        [
+          9200,
+          6800
+        ],
+        [
+          8650,
+          6800
+        ],
+        [
+          8650,
+          3400
+        ],
+        [
+          400,
+          3400
+        ]
+      ],
+      "route_type": "overhead"
+    },
+    {
+      "id": "T-GND",
+      "name": "接地干线槽（沿墙）",
+      "kind": "tray",
+      "elevation": 300,
+      "width": 300,
+      "height": 40,
+      "allowed": [
+        "ground"
+      ],
+      "fill_limit": 0.5,
+      "points": [
+        [
+          300,
+          600
+        ],
+        [
+          300,
+          7400
+        ]
+      ],
+      "route_type": "floor"
+    },
+    {
+      "id": "T-GND2",
+      "name": "接地支线槽（走道侧）",
+      "kind": "tray",
+      "elevation": 200,
+      "width": 200,
+      "height": 40,
+      "allowed": [
+        "ground"
+      ],
+      "fill_limit": 0.5,
+      "points": [
+        [
+          250,
+          3000
+        ],
+        [
+          11600,
+          3000
+        ]
+      ],
+      "route_type": "floor"
+    },
+    {
+      "id": "T-LEI",
+      "name": "防雷分线走线架",
+      "kind": "tray",
+      "elevation": 2800,
+      "width": 200,
+      "height": 80,
+      "allowed": [
+        "signal"
+      ],
+      "fill_limit": 0.4,
+      "points": [
+        [
+          8600,
+          2600
+        ],
+        [
+          8600,
+          5600
+        ],
+        [
+          11600,
+          5600
+        ]
+      ],
+      "route_type": "overhead"
+    },
+    {
+      "id": "T-PWR3",
+      "name": "电源走线架（防雷室段）",
+      "kind": "tray",
+      "elevation": 2400,
+      "width": 200,
+      "height": 80,
+      "allowed": [
+        "power"
+      ],
+      "fill_limit": 0.4,
+      "points": [
+        [
+          8650,
+          3400
+        ],
+        [
+          11600,
+          3400
+        ]
+      ],
+      "route_type": "overhead"
+    }
+  ],
+  "cabinets": [
+    {
+      "id": "C-01",
+      "code": "1",
+      "name": "控制台",
+      "x": 500,
+      "y": 1200,
+      "w": 1600,
+      "d": 900,
+      "facing": "N"
+    },
+    {
+      "id": "C-02",
+      "code": "14",
+      "name": "计算机联锁柜",
+      "x": 100,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-03",
+      "code": "15",
+      "name": "微机监测柜",
+      "x": 1100,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-04",
+      "code": "16",
+      "name": "TDCS/CTC柜",
+      "x": 2100,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-05",
+      "code": "17",
+      "name": "车站列控中心",
+      "x": 2100,
+      "y": 1600,
+      "w": 900,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-06",
+      "code": "9",
+      "name": "站内综合柜",
+      "x": 4000,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-07",
+      "code": "11",
+      "name": "区间组合柜",
+      "x": 4900,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-08",
+      "code": "13",
+      "name": "区间综合柜",
+      "x": 5800,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-09",
+      "code": "10",
+      "name": "站内移频柜",
+      "x": 6700,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-10",
+      "code": "8",
+      "name": "站内电码化柜",
+      "x": 7600,
+      "y": 6000,
+      "w": 900,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-11",
+      "code": "7",
+      "name": "接口柜",
+      "x": 3300,
+      "y": 6000,
+      "w": 700,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-12",
+      "code": "6",
+      "name": "组合柜",
+      "x": 4000,
+      "y": 1600,
+      "w": 900,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-13",
+      "code": "6",
+      "name": "组合柜",
+      "x": 4900,
+      "y": 1600,
+      "w": 900,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-14",
+      "code": "6",
+      "name": "组合柜",
+      "x": 5800,
+      "y": 1600,
+      "w": 900,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-15",
+      "code": "5",
+      "name": "转辙机柜",
+      "x": 6700,
+      "y": 1600,
+      "w": 900,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-16",
+      "code": "12",
+      "name": "区间移频柜",
+      "x": 7600,
+      "y": 1600,
+      "w": 900,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-17",
+      "code": "6",
+      "name": "组合柜",
+      "x": 3300,
+      "y": 1600,
+      "w": 700,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-18",
+      "code": "2",
+      "name": "智能电源屏",
+      "x": 9200,
+      "y": 6600,
+      "w": 800,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-19",
+      "code": "2",
+      "name": "智能电源屏",
+      "x": 10200,
+      "y": 6600,
+      "w": 800,
+      "d": 600,
+      "facing": "S"
+    },
+    {
+      "id": "C-20",
+      "code": "3",
+      "name": "分线柜",
+      "x": 9100,
+      "y": 2000,
+      "w": 700,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-21",
+      "code": "3",
+      "name": "分线柜",
+      "x": 10000,
+      "y": 2000,
+      "w": 700,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-22",
+      "code": "4",
+      "name": "防雷柜",
+      "x": 11000,
+      "y": 2000,
+      "w": 700,
+      "d": 600,
+      "facing": "N"
+    },
+    {
+      "id": "C-23",
+      "code": "GND",
+      "name": "接地汇集排",
+      "x": 200,
+      "y": 3800,
+      "w": 200,
+      "d": 400,
+      "facing": "E"
+    }
+  ],
+  "type_defaults": {
+    "组合柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "计算机联锁柜": {
+      "height": 2000,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "微机监测柜": {
+      "height": 2000,
+      "zero_boards": 1,
+      "side_boards": 1,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "TDCS/CTC柜": {
+      "height": 2000,
+      "zero_boards": 1,
+      "side_boards": 1,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "车站列控中心": {
+      "height": 2000,
+      "zero_boards": 1,
+      "side_boards": 1,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "站内综合柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "区间组合柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "区间综合柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（室外电缆/组匣）",
+      "side_purpose": "组合侧面端子"
+    },
+    "站内移频柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "站内电码化柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "接口柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "转辙机柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 1,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "区间移频柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层电源端子板",
+      "side_purpose": "组合侧面端子"
+    },
+    "智能电源屏": {
+      "height": 2000,
+      "zero_boards": 2,
+      "side_boards": 1,
+      "power_boards": [
+        "P1",
+        "P2"
+      ],
+      "zero_purpose": "电源输出端子",
+      "side_purpose": "组合侧面端子"
+    },
+    "分线柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 2,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "分线端子（室外电缆）"
+    },
+    "防雷柜": {
+      "height": 2350,
+      "zero_boards": 1,
+      "side_boards": 1,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    },
+    "接地汇集排": {
+      "height": 200,
+      "zero_boards": 1,
+      "side_boards": 0,
+      "power_boards": [],
+      "zero_purpose": "接地端子",
+      "side_purpose": "组合侧面端子"
+    },
+    "控制台": {
+      "height": 750,
+      "zero_boards": 1,
+      "side_boards": 1,
+      "power_boards": [],
+      "zero_purpose": "零层端子（电源/引线）",
+      "side_purpose": "组合侧面端子"
+    }
+  }
+}

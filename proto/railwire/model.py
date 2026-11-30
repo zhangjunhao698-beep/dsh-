@@ -1,0 +1,409 @@
+"""领域模型：房间 / 柜体 / 端子板 / 端子 / 走线架 / 线缆网表。
+
+坐标单位 mm，平面 (x, y)，高度 z。
+端子按"板级"建模：每块端子板有版面（2×18、12×18、4 柱），端子编号遵循三段式：
+  侧面端子：  {柜}-{板号}{列号:02d}-{行号:02d}   例 C-12-104-12（板1 列04 行12）
+  零层端子：  {柜}-{板号}-{序号}                例 C-12-D1-5
+  电源端子板：{柜}-{板号}-{柱号}                例 C-18-D1-1
+界面与出图用"柜内键"（104-12 / D1-5）显示，避免重复柜名。
+"""
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+Point = tuple[float, float]
+
+# 隔墙所在的 x 坐标（房间按 x 划分）；跨墙必须走预留孔洞
+WALLS = [3000.0, 8500.0]
+
+CLS_NAME = {"power": "电源", "signal": "信号", "comm": "通信", "ground": "接地"}
+
+
+# ---------------------------------------------------------------- 几何工具
+
+def dist(a: Point, b: Point) -> float:
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def polyline_length(pts: list[Point]) -> float:
+    return sum(dist(pts[i], pts[i + 1]) for i in range(len(pts) - 1))
+
+
+def turn_angle(p0: Point, p1: Point, p2: Point) -> float:
+    v1 = (p1[0] - p0[0], p1[1] - p0[1])
+    v2 = (p2[0] - p1[0], p2[1] - p1[1])
+    n1 = math.hypot(*v1)
+    n2 = math.hypot(*v2)
+    if n1 == 0 or n2 == 0:
+        return 0.0
+    cos = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2)))
+    return math.degrees(math.acos(cos))
+
+
+def point_segment_distance(p: Point, a: Point, b: Point) -> tuple[float, Point, float]:
+    ax, ay = a
+    bx, by = b
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    if L2 == 0:
+        return dist(p, a), a, 0.0
+    t = max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L2))
+    q = (ax + t * dx, ay + t * dy)
+    return dist(p, q), q, t
+
+
+def point_in_polygon(p: Point, poly: list[Point]) -> bool:
+    x, y = p
+    inside = False
+    j = len(poly) - 1
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def segments_intersect(p1: Point, p2: Point, p3: Point, p4: Point) -> bool:
+    def ccw(a: Point, b: Point, c: Point) -> bool:
+        return (c[1] - a[1]) * (b[0] - a[0]) > (b[1] - a[1]) * (c[0] - a[0])
+
+    return ccw(p1, p3, p4) != ccw(p2, p3, p4) and ccw(p1, p2, p3) != ccw(p1, p2, p4)
+
+
+def wall_crossing(a: Point, b: Point) -> tuple[bool, float, float]:
+    for wx in WALLS:
+        if (a[0] - wx) * (b[0] - wx) < 0:
+            t = (wx - a[0]) / (b[0] - a[0])
+            return True, wx, a[1] + t * (b[1] - a[1])
+    return False, 0.0, 0.0
+
+
+# ---------------------------------------------------------------- 端子
+
+@dataclass
+class Terminal:
+    id: str            # 完整编号，如 C-12-104-12
+    key: str           # 柜内键，如 104-12（Excel/图面填这个）
+    cabinet: str
+    board: str         # 板号，如 D1 / 1
+    kind: str          # zero | side | power
+    col: int           # 列号（零层 2×18：1/2；侧面 1..12）
+    row: int           # 行号（1..18）
+    seq: int           # 板上序号（0 起），用于版面定位
+    label: str         # 图面短标签，如 04-12 / D1-5
+
+    @property
+    def is_drain(self) -> bool:
+        """排流线专用端子：18 柱端子板的 17、18 号。"""
+        return self.kind == "zero" and self.seq in (16, 17)
+
+
+@dataclass
+class TerminalBoard:
+    id: str
+    kind: str          # zero | side | power
+    layout: str        # "2x18" | "12x18" | "3x18" | "4"
+    rows: int
+    cols: int
+    cabinet: str
+    purpose: str = ""  # 用途（表头第二行）
+    terminals: dict[str, Terminal] = field(default_factory=dict)
+
+    @property
+    def capacity(self) -> int:
+        return len(self.terminals)
+
+    def grid(self) -> dict[str, Any]:
+        return {"id": self.id, "kind": self.kind, "layout": self.layout,
+                "rows": self.rows, "cols": self.cols, "purpose": self.purpose,
+                "count": self.capacity}
+
+
+def _fmt(n: int, width: int = 2) -> str:
+    return str(n).zfill(width)
+
+
+def build_boards(cab_id: str, name: str, spec: dict) -> dict[str, TerminalBoard]:
+    """按柜型生成端子板。spec 来自 layout.json 的 type_defaults。"""
+    boards: dict[str, TerminalBoard] = {}
+
+    # 零层端子板：默认 D1，2×18 版面（左奇右偶），序号 1..36
+    n_zero = int(spec.get("zero_boards", 1))
+    for b in range(1, n_zero + 1):
+        bid = f"D{b}"
+        board = TerminalBoard(id=bid, kind="zero", layout="2x18", rows=18, cols=2,
+                              cabinet=cab_id, purpose=spec.get("zero_purpose", "电源/零层引入"))
+        seq = 0
+        for r in range(1, 19):
+            for c in range(1, 3):
+                seq += 1
+                t = Terminal(id=f"{cab_id}-{bid}-{seq}", key=f"{bid}-{seq}", cabinet=cab_id,
+                             board=bid, kind="zero", col=c, row=r, seq=seq - 1,
+                             label=f"{bid}-{seq}")
+                board.terminals[t.key] = t
+        boards[bid] = board
+
+    # 侧面端子板：默认 1..n 块，12 列 × 18 行
+    n_side = int(spec.get("side_boards", 1))
+    for b in range(1, n_side + 1):
+        bid = str(b)
+        board = TerminalBoard(id=bid, kind="side", layout="12x18", rows=18, cols=12,
+                              cabinet=cab_id, purpose=spec.get("side_purpose", "组合侧面端子"))
+        for col in range(1, 13):
+            for row in range(1, 19):
+                seq = (col - 1) * 18 + (row - 1)
+                key = f"{bid}{_fmt(col)}-{_fmt(row)}"
+                t = Terminal(id=f"{cab_id}-{key}", key=key, cabinet=cab_id, board=bid,
+                             kind="side", col=col, row=row, seq=seq,
+                             label=f"{_fmt(col)}-{_fmt(row)}")
+                board.terminals[t.key] = t
+        boards[bid] = board
+
+    # 电源端子板（电源屏/组合柜用）：4 柱
+    for bid in spec.get("power_boards", []):
+        board = TerminalBoard(id=bid, kind="power", layout="4", rows=4, cols=1,
+                              cabinet=cab_id, purpose="电源引入")
+        for r in range(1, 5):
+            t = Terminal(id=f"{cab_id}-{bid}-{r}", key=f"{bid}-{r}", cabinet=cab_id,
+                         board=bid, kind="power", col=1, row=r, seq=r - 1, label=f"{bid}-{r}")
+            board.terminals[t.key] = t
+        boards[bid] = board
+    return boards
+
+
+# ---------------------------------------------------------------- 实体
+
+@dataclass
+class Room:
+    id: str
+    name: str
+    polygon: list[Point]
+    floor: str = ""
+
+
+@dataclass
+class Penetration:
+    id: str
+    x: float
+    y: float
+    w: float
+    h: float
+    between: list[str] = field(default_factory=list)
+    sealed: bool = True
+
+
+@dataclass
+class Cabinet:
+    id: str
+    code: str
+    name: str
+    x: float
+    y: float
+    w: float
+    d: float
+    h: float
+    facing: str
+    drops: list[str] | None = None
+    boards: dict[str, TerminalBoard] = field(default_factory=dict)
+    terminals: dict[str, Terminal] = field(default_factory=dict)
+
+    # --- 几何
+    @property
+    def cx(self) -> float:
+        return self.x + self.w / 2
+
+    @property
+    def cy(self) -> float:
+        return self.y + self.d / 2
+
+    @property
+    def center(self) -> Point:
+        return (self.cx, self.cy)
+
+    @property
+    def drop_point(self) -> Point:
+        """柜顶引下点：柜门侧柜顶边中点。"""
+        if self.facing == "S":
+            return (self.cx, self.y)
+        if self.facing == "N":
+            return (self.cx, self.y + self.d)
+        if self.facing == "E":
+            return (self.x + self.w, self.cy)
+        return (self.x, self.cy)
+
+    def corner(self) -> list[Point]:
+        return [(self.x, self.y), (self.x + self.w, self.y),
+                (self.x + self.w, self.y + self.d), (self.x, self.y + self.d)]
+
+    def terminal(self, ref: str) -> Terminal | None:
+        """按柜内键或完整编号查端子，兼容旧写法（Z5 / A01）。"""
+        ref = str(ref).strip()
+        if not ref:
+            return None
+        k = ref.upper().replace(" ", "")
+        if k in self.terminals:            # 直接命中柜内键，如 104-12 / D1-5
+            return self.terminals[k]
+        if k.startswith(self.id.upper() + "-"):   # 完整编号
+            k2 = k[len(self.id) + 1:]
+            if k2 in self.terminals:
+                return self.terminals[k2]
+        # 旧写法：Z5 = 零层 D1 第 5 号；A01 = 侧面板1 列1 行1
+        if k.startswith("Z") and k[1:].isdigit():
+            return self.terminals.get(f"D1-{int(k[1:])}")
+        if len(k) >= 3 and k[0].isalpha() and k[1:].isdigit():
+            col = ord(k[0]) - ord("A") + 1
+            row = int(k[1:])
+            return self.terminals.get(f"1{_fmt(col)}-{_fmt(row)}")
+        return None
+
+
+@dataclass
+class Tray:
+    id: str
+    name: str
+    kind: str
+    elevation: float
+    width: float
+    height: float
+    allowed: list[str]
+    fill_limit: float
+    points: list[Point]
+    route_type: str = "overhead"
+
+    @property
+    def inner_area(self) -> float:
+        return self.width * self.height * (0.6 if self.kind == "tray" else 1.0)
+
+    @property
+    def lane_width(self) -> float:
+        """线束车道宽度：按 300mm 走线架上约 8 束估算，最小 30mm。"""
+        return max(30.0, self.width / 8.0)
+
+    def nearest(self, p: Point) -> tuple[Point, float, int]:
+        best = (self.points[0], float("inf"), 0)
+        for i in range(len(self.points) - 1):
+            d, q, _t = point_segment_distance(p, self.points[i], self.points[i + 1])
+            if d < best[1]:
+                best = (q, d, i)
+        return best
+
+
+@dataclass
+class Net:
+    id: str
+    src_cab: str
+    src_term: str          # 柜内键
+    dst_cab: str
+    dst_term: str
+    cls: str
+    core_mm2: float = 1.0
+    cores: int = 1
+    shielded: bool = False
+    spare_ratio: float = 0.1
+    note: str = ""
+    kind: str = "normal"   # normal | ring（电源环连）| drain（排流线）
+
+    @property
+    def cable_od(self) -> float:
+        d1 = math.sqrt(4 * self.core_mm2 / math.pi) * 1.9
+        d = d1 * math.sqrt(max(1, self.cores)) * 1.15
+        if self.shielded:
+            d += 2.0
+        return round(d, 2)
+
+    @property
+    def cable_area(self) -> float:
+        return math.pi * (self.cable_od / 2) ** 2 * 1.25
+
+    @property
+    def color_hint(self) -> str:
+        """分色惯例：联锁蓝、监测/CTC 黄、零层大电源红蓝、其他绿（材料5）。"""
+        if self.cls == "power":
+            return "红/蓝（正/负）"
+        if self.cls == "ground":
+            return "黄绿"
+        if self.cls == "comm":
+            return "黄"
+        return "蓝" if "联锁" in self.note else "绿"
+
+
+@dataclass
+class Project:
+    meta: dict
+    rooms: list[Room]
+    penetrations: list[Penetration]
+    trays: list[Tray]
+    cabinets: dict[str, Cabinet]
+    nets: list[Net] = field(default_factory=list)
+    issues: list[str] = field(default_factory=list)
+
+    def resolve_cabinet(self, key: str) -> Cabinet | None:
+        key = str(key).strip()
+        if key in self.cabinets:
+            return self.cabinets[key]
+        matches = [c for c in self.cabinets.values() if c.code == key]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            by_name = [c for c in matches if c.name in key]
+            if len(by_name) == 1:
+                return by_name[0]
+        return None
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "rooms": len(self.rooms),
+            "trays": len(self.trays),
+            "cabinets": len(self.cabinets),
+            "boards": sum(len(c.boards) for c in self.cabinets.values()),
+            "terminals": sum(len(c.terminals) for c in self.cabinets.values()),
+            "nets": len(self.nets),
+        }
+
+
+# ---------------------------------------------------------------- 构建
+
+DEFAULT_SPEC = {
+    "height": 2350, "zero_boards": 1, "side_boards": 1,
+    "zero_purpose": "零层端子（电源/引线）", "side_purpose": "组合侧面端子", "power_boards": [],
+}
+
+
+def wall_crossing_allowed(project: "Project", a: Point, b: Point) -> bool:
+    """跨墙时交点必须落在某个预留孔洞范围内，否则不允许。"""
+    hit, wx, wy = wall_crossing(a, b)
+    if not hit:
+        return True
+    for pen in project.penetrations:
+        if abs(pen.x - wx) <= pen.w / 2 + 1 and abs(pen.y - wy) <= pen.h / 2:
+            return True
+    return False
+
+
+def load_project(layout_path: str | Path) -> Project:
+    raw = json.loads(Path(layout_path).read_text(encoding="utf-8"))
+    defaults = raw.get("type_defaults", {})
+    rooms = [Room(**r) for r in raw["rooms"]]
+    pens = [Penetration(**p) for p in raw.get("penetrations", [])]
+    trays = [Tray(**t) for t in raw["trays"]]
+    cabinets: dict[str, Cabinet] = {}
+    for c in raw["cabinets"]:
+        spec = {**DEFAULT_SPEC, **defaults.get(c["name"], {})}
+        cab = Cabinet(
+            id=c["id"], code=str(c["code"]), name=c["name"],
+            x=float(c["x"]), y=float(c["y"]), w=float(c["w"]), d=float(c["d"]),
+            h=float(spec.get("height", 2350)), facing=c.get("facing", "S"),
+            drops=c.get("drops"),
+        )
+        cab.boards = build_boards(cab.id, cab.name, spec)
+        for b in cab.boards.values():
+            cab.terminals.update(b.terminals)
+        cabinets[cab.id] = cab
+    return Project(meta=raw.get("meta", {}), rooms=rooms, penetrations=pens,
+                   trays=trays, cabinets=cabinets)

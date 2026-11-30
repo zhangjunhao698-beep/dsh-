@@ -1,0 +1,141 @@
+{
+  "meta": {
+    "note": "设备型号库：界面里的『设备版面』按这里的参数绘制。真实项目请按院里的图块库/厂家样本补全，字段可扩展。",
+    "version": "1.0",
+    "units": "mm"
+  },
+  "types": {
+    "组合柜": {
+      "style": "rack",
+      "models": [
+        { "id": "ZH-2350-10", "name": "组合柜 2350×900×600（10 层×2 位）", "h": 2350, "layers": 10, "slots": 2, "side": ["1", "2"], "zero": "top" },
+        { "id": "ZH-2000-8", "name": "组合柜 2000×900×600（8 层×2 位）", "h": 2000, "layers": 8, "slots": 2, "side": ["1", "2"], "zero": "top" },
+        { "id": "ZH-2350-6", "name": "组合柜 2350×700×600（6 层×1 位）", "h": 2350, "layers": 6, "slots": 1, "side": ["1"], "zero": "top" }
+      ]
+    },
+    "计算机联锁柜": {
+      "style": "rack",
+      "models": [
+        { "id": "CI-2000-6", "name": "联锁机柜 2000×900×600（机笼 6 层）", "h": 2000, "layers": 6, "slots": 1, "side": ["1", "2"], "zero": "top" },
+        { "id": "CI-2000-7", "name": "联锁机柜 2000×900×600（机笼 7 层）", "h": 2000, "layers": 7, "slots": 1, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "微机监测柜": {
+      "style": "rack",
+      "models": [
+        { "id": "MSS-2000", "name": "监测机柜 2000×800×600", "h": 2000, "layers": 5, "slots": 1, "side": ["1"], "zero": "top" }
+      ]
+    },
+    "TDCS/CTC柜": {
+      "style": "rack",
+      "models": [
+        { "id": "CTC-2000", "name": "CTC 机柜 2000×800×600", "h": 2000, "layers": 5, "slots": 1, "side": ["1"], "zero": "top" }
+      ]
+    },
+    "车站列控中心": {
+      "style": "rack",
+      "models": [
+        { "id": "TCC-2000", "name": "列控中心柜 2000×800×600", "h": 2000, "layers": 5, "slots": 1, "side": ["1"], "zero": "top" }
+      ]
+    },
+    "站内综合柜": {
+      "style": "rack",
+      "models": [
+        { "id": "ZHG-2350", "name": "站内综合柜 2350×900×600", "h": 2350, "layers": 8, "slots": 2, "side": ["1", "2"], "zero": "top" },
+        { "id": "ZHG-2350-26", "name": "站内综合柜 2350（26 块 18 柱端子板）", "h": 2350, "layers": 9, "slots": 2, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "区间组合柜": {
+      "style": "rack",
+      "models": [
+        { "id": "QZ-2350", "name": "区间组合柜 2350×900×600（5 块 12×18 侧面端子板）", "h": 2350, "layers": 10, "slots": 2, "side": ["1", "2"], "zero": "top" },
+        { "id": "QZ-2000", "name": "区间组合柜 2000×900×600（短柜）", "h": 2000, "layers": 8, "slots": 2, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "区间综合柜": {
+      "style": "rack",
+      "models": [
+        { "id": "QZH-2350", "name": "区间综合柜 2350×900×600（26 块 18 柱端子板）", "h": 2350, "layers": 9, "slots": 2, "side": ["1", "2"], "zero": "top" },
+        { "id": "QZH-2350-B", "name": "区间综合柜 2350（防雷型）", "h": 2350, "layers": 9, "slots": 2, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "站内移频柜": {
+      "style": "rack",
+      "models": [
+        { "id": "YP-2350", "name": "站内移频柜 2350（4 柱零层电源端子板）", "h": 2350, "layers": 8, "slots": 2, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "站内电码化柜": {
+      "style": "rack",
+      "models": [
+        { "id": "DMH-2350", "name": "电码化柜 2350×900×600", "h": 2350, "layers": 8, "slots": 2, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "接口柜": {
+      "style": "rack",
+      "models": [
+        { "id": "JK-2350", "name": "接口柜 2350×700×600", "h": 2350, "layers": 8, "slots": 1, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "转辙机柜": {
+      "style": "rack",
+      "models": [
+        { "id": "ZD-2350", "name": "转辙机柜 2350×900×600", "h": 2350, "layers": 8, "slots": 2, "side": ["1"], "zero": "top" }
+      ]
+    },
+    "区间移频柜": {
+      "style": "rack",
+      "models": [
+        { "id": "QYP-2350", "name": "区间移频柜 2350（5 块 4 柱零层电源端子板）", "h": 2350, "layers": 8, "slots": 2, "side": ["1", "2"], "zero": "top" },
+        { "id": "QYP-2350-B", "name": "区间移频柜 2350（3×18 零层端子板）", "h": 2350, "layers": 8, "slots": 2, "side": ["1", "2"], "zero": "top" }
+      ]
+    },
+    "智能电源屏": {
+      "style": "panel",
+      "models": [
+        { "id": "DYP-2000-4", "name": "智能电源屏 2000×800×600（4 排断路器）", "h": 2000, "layers": 4, "slots": 6, "side": [], "zero": "bottom" },
+        { "id": "DYP-2000-3", "name": "智能电源屏 2000×800×600（3 排断路器）", "h": 2000, "layers": 3, "slots": 8, "side": [], "zero": "bottom" }
+      ]
+    },
+    "分线柜": {
+      "style": "terminal_rows",
+      "models": [
+        { "id": "FLG-2350-6", "name": "防雷分线柜 900×2350×600（6 排端子）", "h": 2350, "layers": 6, "slots": 2, "side": ["1", "2"], "zero": "bottom" },
+        { "id": "FLG-2350-4", "name": "分线柜 900×2350×600（4 排端子）", "h": 2350, "layers": 4, "slots": 2, "side": ["1", "2"], "zero": "bottom" }
+      ]
+    },
+    "防雷柜": {
+      "style": "terminal_rows",
+      "models": [
+        { "id": "FL-2350", "name": "防雷柜 900×2350×600", "h": 2350, "layers": 4, "slots": 2, "side": ["1"], "zero": "bottom" }
+      ]
+    },
+    "接地汇集排": {
+      "style": "bar",
+      "models": [
+        { "id": "GND-200", "name": "接地汇集排（40×4 镀锡紫铜排）", "h": 200, "layers": 1, "slots": 1, "side": [], "zero": "top" }
+      ]
+    },
+    "控制台": {
+      "style": "desk",
+      "models": [
+        { "id": "CT-750", "name": "控制台 1600×900×750", "h": 750, "layers": 1, "slots": 1, "side": [], "zero": "top" }
+      ]
+    }
+  },
+  "naming": {
+    "terminal": {
+      "zero": { "pattern": "{柜}-{板}-{序号}", "example": "C-12-D1-5", "rule": "零层端子板 D1..Dn，2×18 版面，序号 1..36（左奇右偶）；17、18 为排流线专用端子" },
+      "side": { "pattern": "{柜}-{板}{列}-{行}", "example": "C-12-104-12", "rule": "侧面端子板 1..n，12 列×18 行；板号+列号拼成三位（如 1 板 04 列→104），再跟两位行号" },
+      "power": { "pattern": "{柜}-{板}-{柱}", "example": "C-18-P1-1", "rule": "电源端子板 4 柱，用于电源引入/环连" }
+    },
+    "cabinet": {
+      "rule": "柜体编号 C-nn（本项目内唯一）；代号沿用设计图纸例（组合柜=6、分线柜=3 等）；名称取设备类型名",
+      "example": "C-12（组合柜）· 代号 6"
+    },
+    "cable": {
+      "rule": "线号 Wnnnn 由系统按配线表顺序生成；施工线号可在配线表『线号』列自带，系统沿用",
+      "example": "W0001 / W0123"
+    }
+  }
+}

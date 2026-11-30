@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 运行产物（可由 run.bat demo 重新生成）
+proto/out/
+
+# 大体量中间产物：标准原书扫描页与 OCR 全文（约 230 MB，仅本地保留）
+refs/_qcr/
+
+# 标准文本抽取的原始素材（含版权内容，不入库）
+refs/_raw/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 临时文件
+~$*
+*.tmp
+*.bak

@@ -1,0 +1,159 @@
+{
+  "meta": {
+    "note": "阈值可由设计方签认后直接修改本文件生效，无需改代码。clause 标注「行业惯例（拟定）」的条目为按通行做法拟定，签认前可置 enabled=false。",
+    "version": "1.1",
+    "signed_by": "",
+    "signed_at": ""
+  },
+  "rules": [
+    {
+      "id": "R01",
+      "title": "电源线与信号线不得同槽敷设",
+      "clause": "TB 10007 系列（条款号待填）｜行业惯例（拟定）",
+      "severity": "hard",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R02",
+      "title": "走线架/线槽填充率不得超过上限",
+      "clause": "线槽截面利用率不宜大于 50%（材料5·P032）",
+      "severity": "hard",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R03",
+      "title": "线缆转角不得超过允许值",
+      "clause": "行业惯例（拟定）：横平竖直，单次转角≤90°",
+      "severity": "soft",
+      "params": {
+        "max_turn_deg": 90
+      },
+      "enabled": true
+    },
+    {
+      "id": "R04",
+      "title": "单个端子接线数量不得超过规定",
+      "clause": "行业惯例（拟定）：侧面 2 根、零层 4 根、电源 2 根",
+      "severity": "hard",
+      "params": {
+        "max_side": 2,
+        "max_zero": 6,
+        "max_power": 2
+      },
+      "enabled": true
+    },
+    {
+      "id": "R05",
+      "title": "信号/通信电缆应预留备用芯",
+      "clause": "行业惯例（拟定）：≥10%",
+      "severity": "soft",
+      "params": {
+        "min_spare_ratio": 0.1
+      },
+      "enabled": true
+    },
+    {
+      "id": "R06",
+      "title": "柜体必须接入走线架且线缆须有可用通道",
+      "clause": "建模完整性",
+      "severity": "hard",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R07",
+      "title": "绕行比过大（经济性提示）",
+      "clause": "院内工艺标准（拟定）",
+      "severity": "advisory",
+      "params": {
+        "max_detour_ratio": 2.5,
+        "classes": [
+          "signal",
+          "comm"
+        ]
+      },
+      "enabled": true
+    },
+    {
+      "id": "R08",
+      "title": "穿越隔墙必须经过预留孔洞",
+      "clause": "招标附图 ZB-XH-001 说明4（防火防鼠封堵）",
+      "severity": "hard",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R09",
+      "title": "网表与路由结果一致性",
+      "clause": "内部一致性",
+      "severity": "hard",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R10",
+      "title": "端子板占用率不得过高（留扩容余量）",
+      "clause": "行业惯例（拟定）：≤80%",
+      "severity": "soft",
+      "params": {
+        "max_board_usage": 0.8
+      },
+      "enabled": true
+    },
+    {
+      "id": "R11",
+      "title": "受电柜电源应形成环连",
+      "clause": "材料4·S8 电源环连（柜间同名电源端子串接）",
+      "severity": "soft",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R12",
+      "title": "上下层走线架净距不得小于规定值",
+      "clause": "招标附图 ZB-XH-001 说明3（≥300mm）",
+      "severity": "hard",
+      "params": {
+        "min_elev_gap": 300,
+        "proximity": 500
+      },
+      "enabled": true
+    },
+    {
+      "id": "R13",
+      "title": "禁止环状布线",
+      "clause": "材料5·P034（禁止环状布线和中间接头）",
+      "severity": "hard",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R14",
+      "title": "屏蔽电缆必须做排流线并接至接地汇集排",
+      "clause": "材料3/4：排流线接 17、18 端子并串接至 DLE",
+      "severity": "hard",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R15",
+      "title": "端子编号必须符合三段式",
+      "clause": "材料4·S8（柜名-板号-行号）",
+      "severity": "advisory",
+      "params": {},
+      "enabled": true
+    },
+    {
+      "id": "R16",
+      "title": "同层线路交叉数量不宜过多",
+      "clause": "行业惯例（拟定）：≤30 处",
+      "severity": "advisory",
+      "params": {
+        "max_crossings": 30
+      },
+      "enabled": true
+    }
+  ]
+}
