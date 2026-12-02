@@ -71,7 +71,8 @@
         "max_detour_ratio": 2.5,
         "classes": [
           "signal",
-          "comm"
+          "comm",
+          "fiber"
         ]
       },
       "enabled": true
@@ -152,6 +153,19 @@
       "severity": "advisory",
       "params": {
         "max_crossings": 30
+      },
+      "enabled": true
+    },
+    {
+      "id": "R17",
+      "title": "光缆专用槽道与最小弯曲半径校验",
+      "clause": "TB 10007 / YD 5040（动态弯曲半径 ≥ 20D 且 ≥ 60mm）",
+      "severity": "hard",
+      "params": {
+        "min_radius_mm": 60,
+        "radius_od_factor": 20,
+        "max_turn_deg": 90,
+        "require_fiber_duct": true
       },
       "enabled": true
     }

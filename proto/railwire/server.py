@@ -1,4 +1,4 @@
-"""本地 Web 服务（标准库实现，无框架依赖）：浏览布线结果、触发重算、下载产物。"""
+"""本地 Web 服务（标准库实现，无框架依赖）：浏览布线结果、触发重算、下载产物、AI 规范助手。"""
 from __future__ import annotations
 
 import json
@@ -56,6 +56,13 @@ def make_handler(app: AppState):
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
 
+        def _read_json_body(self) -> dict:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            if length <= 0:
+                return {}
+            raw = self.rfile.read(length).decode("utf-8")
+            return json.loads(raw) if raw.strip() else {}
+
         def do_GET(self) -> None:
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
@@ -76,7 +83,7 @@ def make_handler(app: AppState):
                     return self._json({"error": app.error}, 500)
                 return self._json(app.payload)
             if path == "/api/rules":
-                f = DATA / "rules.json"
+                f = Path(app.rules) if Path(app.rules).exists() else (DATA / "rules.json")
                 return self._json(json.loads(f.read_text(encoding="utf-8")))
             if path == "/api/catalog":
                 f = DATA / "device_models.json"
@@ -104,6 +111,51 @@ def make_handler(app: AppState):
                 if app.error:
                     return self._json({"error": app.error}, 500)
                 return self._json(app.payload)
+
+            if path == "/api/ai/chat":
+                try:
+                    from .agent import chat_with_agent
+                    body = self._read_json_body()
+                    msg = str(body.get("message", "")).strip()
+                    if not msg:
+                        return self._json({"error": "消息不能为空"}, 400)
+                    res = chat_with_agent(
+                        message=msg,
+                        thread_id=str(body.get("thread_id") or "default"),
+                        state_json_path=Path(app.out) / "state.json",
+                        rules_json_path=app.rules,
+                        only_mandatory_ab=bool(body.get("only_mandatory_ab", False)),
+                    )
+                    return self._json(res)
+                except Exception as e:
+                    return self._json({"error": str(e)}, 500)
+
+            if path == "/api/ai/approve":
+                try:
+                    from .agent import resume_approval
+                    body = self._read_json_body()
+                    decision = str(body.get("decision") or "reject")
+                    if decision not in ("approve", "reject"):
+                        return self._json({"error": f"无效的审批动作：{decision}"}, 400)
+                    res = resume_approval(
+                        thread_id=str(body.get("thread_id") or "default"),
+                        decision=decision,  # type: ignore[arg-type]
+                        state_json_path=Path(app.out) / "state.json",
+                        rules_json_path=app.rules,
+                        only_mandatory_ab=bool(body.get("only_mandatory_ab", False)),
+                    )
+                    return self._json(res)
+                except Exception as e:
+                    return self._json({"error": str(e)}, 500)
+
+            if path == "/api/ai/rebuild_kb":
+                try:
+                    from .agent import reload_retriever
+                    files = reload_retriever()
+                    return self._json({"ok": True, "files": [str(p.name) for p in files]})
+                except Exception as e:
+                    return self._json({"error": str(e)}, 500)
+
             return self._send(404, b"not found", "text/plain")
 
     return Handler

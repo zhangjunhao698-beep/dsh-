@@ -79,6 +79,8 @@ def export_layout_dxf(layout_path: str | Path, out_path: str | Path) -> Path:
             "ID": c["id"], "CODE": str(c["code"]), "NAME": c["name"],
             "W": str(c["w"]), "D": str(c["d"]), "FACING": c.get("facing", "S"),
         })
+        if c.get("drops"):
+            _xd(ref, DROPS=",".join(c["drops"]))
         msp.add_lwpolyline(
             [(c["x"], c["y"]), (c["x"] + c["w"], c["y"]), (c["x"] + c["w"], c["y"] + c["d"]), (c["x"], c["y"] + c["d"])],
             close=True, dxfattribs={"layer": LAYER_CAB},
@@ -147,12 +149,17 @@ def read_layout_dxf(dxf_path: str | Path, type_defaults: dict | None = None) -> 
             continue
         name = attribs.get("NAME", "设备")
         spec = {**DEFAULT_SPEC, **defaults.get(name, {})}
+        
+        xd = _read_xd(ref)
+        drops = [s for s in xd.get("DROPS", "").split(",") if s] or None
         cab = Cabinet(
             id=attribs["ID"], code=attribs.get("CODE", ""), name=name,
             x=ref.dxf.insert.x, y=ref.dxf.insert.y,
             w=float(attribs.get("W", 900)), d=float(attribs.get("D", 600)),
             h=float(spec.get("height", 2350)), facing=attribs.get("FACING", "S"),
+            drops=drops,
         )
+
         cab.boards = build_boards(cab.id, cab.name, spec)
         for b in cab.boards.values():
             cab.terminals.update(b.terminals)

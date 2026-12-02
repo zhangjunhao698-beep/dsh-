@@ -12,10 +12,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from .model import Point, Project, dist, segments_intersect, wall_crossing
+from .model import Point, Project, dist, segments_intersect, turn_angle, wall_crossing
 from .router import Graph, Route, TURN_LIMIT_DEG, route_summary
 
-TERM_RE = re.compile(r"^(D\d+-\d+|P\d+-\d+|\d{3}-\d{2})$")
+# 定长补零三段式端子编号：D1-01 / P1-01 / 104-12
+TERM_RE = re.compile(r"^(D\d+-\d{2}|P\d+-\d{2}|\d{3}-\d{2})$")
 
 
 @dataclass
@@ -63,7 +64,7 @@ def _r01_mixed_tray(project, routes, g, p):
                 continue
             by_tray.setdefault(e.tray, set()).add(r.net.cls)
     for tray_id, classes in by_tray.items():
-        if "power" in classes and ({"signal", "comm"} & classes):
+        if "power" in classes and ({"signal", "comm", "fiber"} & classes):
             out.append(Violation("R01", "电源线与信号线不得同槽敷设", "hard", tray_id,
                                  f"走线架 {tray_id} 同时敷设了 {'/'.join(sorted(classes))} 类线缆",
                                  {"tray": tray_id, "classes": sorted(classes)},
@@ -131,7 +132,7 @@ def _r05_spare(project, routes, g, p):
     out: list[Violation] = []
     for r in routes:
         n = r.net
-        if not r.ok or n.cls not in ("signal", "comm"):
+        if not r.ok or n.cls not in ("signal", "comm", "fiber"):
             continue
         if n.cores < 2:
             out.append(Violation("R05", "芯线无备用（不满足备用芯比例）", "soft", n.id,
@@ -249,7 +250,7 @@ def _r11_power_ring(project, routes, g, p):
         if not r.ok or n.cls != "power":
             continue
         key = n.dst_term
-        if key.startswith("D1-1") or key.startswith("D1-2"):
+        if key in ("D1-01", "D1-02", "D1-1", "D1-2"):
             incoming.setdefault(f"{n.dst_cab}/{key}", []).append(n)
         if n.kind == "ring":
             ring_terms.add(f"{n.dst_cab}/{n.dst_term}")
@@ -329,26 +330,35 @@ def _r13_cycle(project, routes, g, p):
 
 
 def _r14_drain(project, routes, g, p):
-    """排流线：凡有屏蔽电缆的柜，其 D1-17 端子必须接至接地汇集排（DLE）。"""
+    """排流线：凡有屏蔽电缆的柜，其排流线必须接在 17/18 专用端子并引至接地汇集排（DLE）。"""
     out: list[Violation] = []
     shielded_cabs = {n.src_cab for n in project.nets if n.shielded} | \
                     {n.dst_cab for n in project.nets if n.shielded}
-    drained = {n.src_cab for n in project.nets if n.kind == "drain"}
+    drain_terms: dict[str, list[str]] = {}
+    for n in project.nets:
+        if n.kind != "drain":
+            continue
+        drain_terms.setdefault(n.src_cab, []).append(n.src_term)
+        drain_terms.setdefault(n.dst_cab, []).append(n.dst_term)
+
     for cid in sorted(shielded_cabs):
         cab = project.cabinets[cid]
-        if "D1-17" not in cab.terminals:
+        if cab.name == "接地汇集排" or "D1-17" not in cab.terminals:
             continue
-        if cid not in drained:
+        terms = drain_terms.get(cid, [])
+        if not terms:
             out.append(Violation("R14", "屏蔽电缆未做排流线", "hard", cid,
-                                 f"{cab.name} 有屏蔽电缆，但 D1-17 未接排流线至接地汇集排",
-                                 {"cabinet": cid, "terminal": "D1-17"},
+                                 f"{cab.name} 有屏蔽电缆，但未接排流线至接地汇集排",
+                                 {"cabinet": cid, "expected_terminal": "D1-17/D1-18"},
                                  "从 D1-17 引排流线至 DLE/D28-1，并与 18 端子分开串接"))
-        else:
-            t = cab.terminals["D1-17"]
-            if not t.is_drain:
+            continue
+        for tkey in terms:
+            t = cab.terminal(tkey)
+            if t is None or not t.is_drain:
                 out.append(Violation("R14", "排流线接到了非专用端子", "hard", cid,
-                                     f"{cab.name} 排流线未接在 17/18 专用端子上",
-                                     {"cabinet": cid, "terminal": "D1-17"}, "改用 17、18 端子"))
+                                     f"{cab.name} 排流线接在 {tkey}，未接在 17/18 专用端子上",
+                                     {"cabinet": cid, "terminal": tkey},
+                                     "改用零层 17、18 专用端子（D1-17 / D1-18）"))
     return out
 
 
@@ -358,34 +368,114 @@ def _r15_term_format(project, routes, g, p):
         for cab_id, key in ((n.src_cab, n.src_term), (n.dst_cab, n.dst_term)):
             if not TERM_RE.match(key):
                 out.append(Violation("R15", "端子编号不符合三段式", "advisory", n.id,
-                                     f"{n.id} 的端子「{key}」不符合 板号/列号/行号 三段式",
+                                     f"{n.id} 的端子「{key}」不符合定长三段式（如 104-12 / D1-05 / P1-01）",
                                      {"net": n.id, "cabinet": cab_id, "terminal": key},
-                                     "按 {柜}-{板}{列}-{行} 重编，如 C-12-104-12"))
+                                     "按 {柜}-{板}{列:02d}-{行:02d} 或 D{板}-{序号:02d} 重编"))
     return out
 
 
 def _r16_crossings(project, routes, g, p):
+    """同层线路交叉检查：仅比较同一标高层的走线架线段，并排除共享端点的汇合线段。"""
     limit = int(p.get("max_crossings", 30))
-    segs = []
+    tray_elev = {t.id: t.elevation for t in project.trays}
+    segs: list[tuple[str, float, Point, Point]] = []
     for r in routes:
-        if not r.ok or len(r.points) < 2:
+        if not r.ok:
             continue
-        pts = r.points
-        for i in range(len(pts) - 1):
-            segs.append((r.net.id, pts[i], pts[i + 1]))
+        for eid in r.edges:
+            e = g.edges[eid]
+            if e.kind != "tray":
+                continue
+            segs.append((r.net.id, tray_elev.get(e.tray, 0.0), g.nodes[e.a], g.nodes[e.b]))
+
     cross = 0
     for i in range(len(segs)):
+        nid1, z1, p1, p2 = segs[i]
         for j in range(i + 1, len(segs)):
-            if segs[i][0] == segs[j][0]:
+            nid2, z2, p3, p4 = segs[j]
+            if nid1 == nid2:
                 continue
-            if segments_intersect(segs[i][1], segs[i][2], segs[j][1], segs[j][2]):
+            if abs(z1 - z2) > 100.0:
+                continue
+            if (dist(p1, p3) < 1e-3 or dist(p1, p4) < 1e-3 or
+                    dist(p2, p3) < 1e-3 or dist(p2, p4) < 1e-3):
+                continue
+            if segments_intersect(p1, p2, p3, p4):
                 cross += 1
     if cross > limit:
         return [Violation("R16", "同层线路交叉过多", "advisory", "layout",
-                          f"平面交叉 {cross} 处，超过 {limit} 处（交叉多则施工绑扎困难）",
+                          f"同层平面交叉 {cross} 处，超过 {limit} 处（交叉多则施工绑扎困难）",
                           {"crossings": cross, "limit": limit},
                           "调整走线架分层或改变柜体排列，减少交叉")]
     return []
+
+
+
+
+def _r17_fiber(project, routes, g, p):
+    """光缆专用槽道与最小弯曲半径校验：
+    1. 光缆必须敷设在专用光纤槽道（route_type == 'fiber_duct'）中，禁止与铜缆混压；
+    2. 最小允许弯曲半径 R_min = max(min_radius_mm, radius_od_factor × OD)，
+       路径转角不得超过 max_turn_deg，且连续两拐点间的直线段不得小于 2×R_min（防止 S 弯/急弯空间不足）。
+    """
+    min_r_floor = float(p.get("min_radius_mm", 60.0))
+    od_factor = float(p.get("radius_od_factor", 20.0))
+    max_turn = float(p.get("max_turn_deg", TURN_LIMIT_DEG))
+    require_duct = bool(p.get("require_fiber_duct", True))
+    out: list[Violation] = []
+
+    for r in routes:
+        if not r.ok or r.net.cls != "fiber":
+            continue
+        min_r = round(max(min_r_floor, od_factor * r.net.cable_od), 1)
+
+        # 1. 专用光纤槽道检查
+        if require_duct:
+            bad_trays = sorted({
+                g.edges[eid].tray for eid in r.edges
+                if g.edges[eid].kind == "tray" and g.edges[eid].route_type != "fiber_duct"
+            })
+            if bad_trays:
+                out.append(Violation(
+                    "R17", "光缆未敷设于专用光纤槽道", "hard", r.net.id,
+                    f"{r.net.id} 经过了非光纤专用槽道：{', '.join(bad_trays)}（存在受压损伤风险）",
+                    {"net": r.net.id, "trays": bad_trays, "min_bend_radius_mm": min_r},
+                    "将光缆改走专用光纤槽道（route_type=fiber_duct）或加装光纤保护软管",
+                ))
+
+        # 2. 弯曲半径与拐角过渡空间检查
+        if r.bends:
+            worst_turn = max(r.bends)
+            if worst_turn > max_turn + 1e-9:
+                out.append(Violation(
+                    "R17", "光缆转角超限（弯曲半径不足）", "hard", r.net.id,
+                    f"{r.net.id} 最大转角 {worst_turn:.0f}° > {max_turn:.0f}°，不满足最小弯曲半径 {min_r:.0f}mm 要求",
+                    {"net": r.net.id, "max_turn_deg": round(worst_turn, 1),
+                     "limit_deg": max_turn, "cable_od_mm": r.net.cable_od,
+                     "min_bend_radius_mm": min_r},
+                    f"改用 R≥{min_r:.0f}mm 弧形弯通或调整路径消除锐角折返",
+                ))
+
+        # 提取真实拐点（转角 > 15°），检查相邻拐点之间的直线段长度是否足够做出 2×R_min 的弧形过渡
+        pts = r.points
+        if len(pts) >= 4:
+            bend_idxs = [i for i in range(1, len(pts) - 1)
+                         if turn_angle(pts[i - 1], pts[i], pts[i + 1]) > 15.0]
+            min_seg_req = 2.0 * min_r
+            for k in range(len(bend_idxs) - 1):
+                i1, i2 = bend_idxs[k], bend_idxs[k + 1]
+                seg_len = sum(dist(pts[m], pts[m + 1]) for m in range(i1, i2))
+                if seg_len < min_seg_req - 1e-6:
+                    out.append(Violation(
+                        "R17", "光缆连续拐弯间距不足（弯曲半径受限）", "hard", r.net.id,
+                        f"{r.net.id} 连续两拐点间距仅 {seg_len:.0f}mm，小于 2×最小弯曲半径 {min_seg_req:.0f}mm",
+                        {"net": r.net.id, "seg_mm": round(seg_len, 1),
+                         "required_mm": round(min_seg_req, 1),
+                         "cable_od_mm": r.net.cable_od, "min_bend_radius_mm": min_r},
+                        f"拉大相邻拐点间距至 ≥{min_seg_req:.0f}mm，并配置标准圆弧弯通",
+                    ))
+                    break
+    return out
 
 
 CHECKS: dict[str, Callable] = {
@@ -393,7 +483,7 @@ CHECKS: dict[str, Callable] = {
     "R05": _r05_spare, "R06": _r06_reach, "R07": _r07_detour, "R08": _r08_penetration,
     "R09": _r09_consistency, "R10": _r10_board_usage, "R11": _r11_power_ring,
     "R12": _r12_layer_gap, "R13": _r13_cycle, "R14": _r14_drain,
-    "R15": _r15_term_format, "R16": _r16_crossings,
+    "R15": _r15_term_format, "R16": _r16_crossings, "R17": _r17_fiber,
 }
 
 

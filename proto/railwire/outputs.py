@@ -11,48 +11,55 @@ from .model import CLS_NAME, Point, Project, dist
 from .router import Graph, Route, route_summary
 from .rules import Violation
 
-ROUTE_TYPE_NAME = {"overhead": "上走线架", "floor": "地面走线槽", "wall": "沿墙线槽", "riser": "柜顶引下"}
+ROUTE_TYPE_NAME = {
+    "overhead": "上走线架",
+    "fiber_duct": "专用光纤槽道",
+    "floor": "地面走线槽",
+    "wall": "沿墙线槽",
+    "riser": "柜顶引下",
+}
 
-CLS_COLOR = {"power": "#d9480f", "signal": "#1971c2", "comm": "#2f9e44", "ground": "#868e96"}
+CLS_COLOR = {
+    "power": "#d9480f",
+    "signal": "#1971c2",
+    "comm": "#2f9e44",
+    "fiber": "#9c36b5",
+    "ground": "#868e96",
+}
 SEV_NAME = {"hard": "硬性", "soft": "提示", "advisory": "建议"}
 
 
 # ---------------------------------------------------------------- 工具
 
 def _pts3(project: Project, g: Graph, r: Route) -> list[list[float]]:
-    """生成带高度的路径点。
-
-    引下段一律画成 L 形：先在柜顶投影点竖直走到走线架标高，再在架标高上水平接入，
-    不再出现"从柜顶斜着拉到地面线槽"的三维斜线。
-    """
+    """生成带高度的路径点（引下段画成 L 形，按节点键严格区分机柜端与走线架端）。"""
     if not r.ok or not r.edges:
         return []
 
-    def cab_at(pt: Point):
-        for c in project.cabinets.values():
-            if dist(c.drop_point, pt) < 1e-6 or dist((c.cx, c.cy), pt) < 1e-6:
-                return c
-        return None
-
-    cur = r.points[0]
+    trays = {t.id: t for t in project.trays}
+    cur_node = f"C:{r.net.src_cab}"
     out: list[list[float]] = []
+
     for eid in r.edges:
         e = g.edges[eid]
-        a, b = g.nodes[e.a], g.nodes[e.b]
-        p0, p1 = (a, b) if dist(cur, a) <= dist(cur, b) else (b, a)
-        tray = next((t for t in project.trays if t.id == e.tray), None)
+        u, v = (e.a, e.b) if e.a == cur_node else (e.b, e.a)
+        p0, p1 = g.nodes[u], g.nodes[v]
+        tray = trays.get(e.tray)
         ztop = tray.elevation if tray else 2000.0
 
         if e.kind == "drop":
-            c0, c1 = cab_at(p0), cab_at(p1)
-            if c0 is not None:          # 柜 → 架
-                out.append([p0[0], p0[1], c0.h])
+            if u.startswith("C:"):          # 柜 → 架
+                c0 = project.cabinets.get(u[2:])
+                z0 = c0.h if c0 else ztop
+                out.append([p0[0], p0[1], z0])
                 out.append([p0[0], p0[1], ztop])
                 out.append([p1[0], p1[1], ztop])
-            elif c1 is not None:        # 架 → 柜
+            elif v.startswith("C:"):        # 架 → 柜
+                c1 = project.cabinets.get(v[2:])
+                z1 = c1.h if c1 else ztop
                 out.append([p0[0], p0[1], ztop])
                 out.append([p1[0], p1[1], ztop])
-                out.append([p1[0], p1[1], c1.h])
+                out.append([p1[0], p1[1], z1])
             else:
                 out.append([p0[0], p0[1], ztop])
                 out.append([p1[0], p1[1], ztop])
@@ -60,7 +67,7 @@ def _pts3(project: Project, g: Graph, r: Route) -> list[list[float]]:
             if not out:
                 out.append([p0[0], p0[1], ztop])
             out.append([p1[0], p1[1], ztop])
-        cur = p1
+        cur_node = v
 
     clean = [out[0]]
     for q in out[1:]:
@@ -70,7 +77,7 @@ def _pts3(project: Project, g: Graph, r: Route) -> list[list[float]]:
 
 
 def _path_types(r: Route, g: Graph, project: Project) -> list[dict]:
-    """每根线经过的走线方式与长度：上走线架 / 地面线槽 / 柜顶引下。"""
+    """每根线经过的走线方式与长度：上走线架 / 专用光纤槽道 / 地面线槽 / 柜顶引下。"""
     tray_type = {t.id: t.route_type for t in project.trays}
     acc: dict[str, float] = {}
     order: list[str] = []
@@ -145,13 +152,13 @@ def state_dict(project: Project, routes: list[Route], g: Graph,
                          if project.cabinets[r.net.dst_cab].terminal(r.net.dst_term) else ""),
             "note": r.net.note, "cores": r.net.cores, "core": r.net.core_mm2,
             "shielded": r.net.shielded, "od": r.net.cable_od,
+            "min_bend_r": r.net.min_bend_radius,
             "length_m": round(r.length / 1000, 2), "corners": r.corners,
             "path": _path_types(r, g, project),
             "points": [[round(x, 1), round(y, 1)] for x, y in (r.display or r.points)],
             "pts3": [[round(x, 1), round(y, 1), round(z, 1)] for x, y, z in _pts3(project, g, r)],
         })
 
-    # 线束：按 走线架 × 线类 归并，用于总览视图（逐根模式另开）
     groups: dict[tuple[str, str], list[str]] = defaultdict(list)
     seg_map: dict[tuple[str, str], set[int]] = defaultdict(set)
     for r in routes:
@@ -233,13 +240,15 @@ def _svg_plan(project: Project, routes: list[Route], width: int = 1400) -> str:
 
     for t in project.trays:
         pts = " ".join(f"{X(x):.1f},{Y(y):.1f}" for x, y in t.points)
-        out.append(f'<polyline points="{pts}" fill="none" stroke="#dee2e6" stroke-width="9" '
+        bg = "#fff3bf" if t.route_type == "fiber_duct" else "#dee2e6"
+        fg = "#f08c00" if t.route_type == "fiber_duct" else "#adb5bd"
+        out.append(f'<polyline points="{pts}" fill="none" stroke="{bg}" stroke-width="9" '
                    f'stroke-linecap="round" stroke-linejoin="round"/>')
-        out.append(f'<polyline points="{pts}" fill="none" stroke="#adb5bd" stroke-width="1" '
+        out.append(f'<polyline points="{pts}" fill="none" stroke="{fg}" stroke-width="1" '
                    f'stroke-dasharray="7 5"/>')
         mid = t.points[len(t.points) // 2] if len(t.points) > 1 else t.points[0]
         out.append(f'<text x="{X(mid[0]):.0f}" y="{Y(mid[1]) - 7:.0f}" font-size="9" '
-                   f'fill="#868e96">{html.escape(t.id)}</text>')
+                   f'fill="{fg}">{html.escape(t.id)}</text>')
 
     for r in routes:
         pts = r.display or r.points
@@ -258,11 +267,12 @@ def _svg_plan(project: Project, routes: list[Route], width: int = 1400) -> str:
                    f'fill="#495057">{html.escape(c.name)}</text>')
 
     lx, ly = 14, 16
-    out.append(f'<rect x="{lx - 8}" y="{ly - 12}" width="196" height="26" fill="#fff" stroke="#dee2e6"/>')
+    lw = 12 + len(CLS_COLOR) * 48
+    out.append(f'<rect x="{lx - 8}" y="{ly - 12}" width="{lw}" height="26" fill="#fff" stroke="#dee2e6"/>')
     for i, (cls, color) in enumerate(CLS_COLOR.items()):
-        out.append(f'<line x1="{lx + i * 46}" y1="{ly}" x2="{lx + i * 46 + 18}" y2="{ly}" '
+        out.append(f'<line x1="{lx + i * 48}" y1="{ly}" x2="{lx + i * 48 + 18}" y2="{ly}" '
                    f'stroke="{color}" stroke-width="3"/>')
-        out.append(f'<text x="{lx + i * 46 + 22}" y="{ly + 4}" font-size="9" fill="#495057">'
+        out.append(f'<text x="{lx + i * 48 + 22}" y="{ly + 4}" font-size="9" fill="#495057">'
                    f'{CLS_NAME[cls]}</text>')
     out.append("</svg>")
     return "\n".join(out)
@@ -357,14 +367,13 @@ def write_xlsx_terminal_table(project: Project, routes: list[Route], path: str |
                    round(r.length / 1000, 2), r.corners, n.note])
     _style_header(ws)
     for col, w in zip("ABCDEFGHIJKLMNOPQ",
-                      [9, 10, 9, 15, 9, 14, 9, 15, 9, 14, 7, 8, 6, 6, 8, 6, 26]):
+                      [10, 10, 9, 15, 9, 14, 9, 15, 9, 14, 7, 8, 6, 6, 8, 6, 26]):
         ws.column_dimensions[col].width = w
     wb.save(path)
     return Path(path)
 
 
 def write_xlsx_boards(project: Project, routes: list[Route], path: str | Path) -> Path:
-    """端子板配线表：按板输出每个端子的进出线，模拟图 I-19 的填记方式。"""
     from openpyxl import Workbook
 
     used: dict[tuple[str, str], dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
@@ -480,8 +489,11 @@ def write_dxf_overlay(project: Project, routes: list[Route], src_dxf: str | Path
         for c in project.cabinets.values():
             msp.add_lwpolyline(c.corner() + [c.corner()[0]], dxfattribs={"layer": "CABINET"})
 
-    doc.layers.add("SIG-WIRING", color=1)
-    doc.layers.add("SIG-WIRING-TXT", color=3)
+    if "SIG-WIRING" not in doc.layers:
+        doc.layers.add("SIG-WIRING", color=1)
+    if "SIG-WIRING-TXT" not in doc.layers:
+        doc.layers.add("SIG-WIRING-TXT", color=3)
+
     msp = doc.modelspace()
     for r in routes:
         pts = r.display or r.points
@@ -490,7 +502,7 @@ def write_dxf_overlay(project: Project, routes: list[Route], src_dxf: str | Path
         msp.add_lwpolyline([(x, y) for x, y in pts],
                            dxfattribs={"layer": "SIG-WIRING",
                                        "color": {"power": 1, "signal": 5, "comm": 3,
-                                                 "ground": 8}.get(r.net.cls, 7)})
+                                                 "fiber": 6, "ground": 8}.get(r.net.cls, 7)})
     doc.saveas(str(path))
     return Path(path)
 
@@ -517,18 +529,19 @@ def write_png(project: Project, routes: list[Route], path: str | Path, dpi: int 
                                fill=False, ec="#f59f00", ls="--", lw=0.8))
 
     for t in project.trays:
+        bg = "#fff3bf" if t.route_type == "fiber_duct" else "#dee2e6"
+        fg = "#f08c00" if t.route_type == "fiber_duct" else "#868e96"
         ax.plot([p[0] for p in t.points], [p[1] for p in t.points],
-                color="#dee2e6", lw=8, solid_capstyle="round", zorder=1)
+                color=bg, lw=8, solid_capstyle="round", zorder=1)
         ax.plot([p[0] for p in t.points], [p[1] for p in t.points],
-                color="#868e96", lw=0.8, ls=(0, (5, 4)), zorder=2)
+                color=fg, lw=0.8, ls=(0, (5, 4)), zorder=2)
 
-    # 逐根绘制（每根线在走线架上有自己的车道，缩放后可分辨）
     for r in routes:
         if not r.ok:
             continue
         pts = r.display or r.points
         ax.plot([p[0] for p in pts], [p[1] for p in pts],
-                color=CLS_COLOR.get(r.net.cls, "#343a40"), lw=0.9, alpha=0.45, zorder=3)
+                color=CLS_COLOR.get(r.net.cls, "#343a40"), lw=0.9, alpha=0.55, zorder=3)
 
     for c in project.cabinets.values():
         ax.add_patch(Rectangle((c.x, c.y), c.w, c.d, facecolor="#e7f5ff", edgecolor="#1c7ed6",

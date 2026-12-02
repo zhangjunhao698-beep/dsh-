@@ -5,7 +5,7 @@
 <title>室内布线自动化 · 2D/3D</title>
 <style>
   :root{--bg:#eef1f4;--panel:#fff;--line:#dee2e6;--text:#212529;--muted:#868e96;
-        --power:#d9480f;--signal:#1971c2;--comm:#2f9e44;--ground:#868e96;--sel:#f59f00}
+        --power:#d9480f;--signal:#1971c2;--comm:#2f9e44;--fiber:#9c36b5;--ground:#868e96;--sel:#f59f00}
   *{box-sizing:border-box}
   body{margin:0;font-family:"Microsoft YaHei","Segoe UI",sans-serif;background:var(--bg);color:var(--text);
        height:100vh;display:flex;flex-direction:column;overflow:hidden}
@@ -18,8 +18,22 @@
   button.primary{background:#1971c2;border-color:#1971c2;color:#fff}
   button.on{background:#e7f5ff;border-color:#74c0fc;color:#1864ab}
   main{flex:1;display:flex;min-height:0}
-  aside{width:350px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:11px}
+  aside{width:350px;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
   aside.wide{width:460px}
+  .search-wrap{padding:9px 11px;border-bottom:1px solid var(--line);background:#f8f9fa;position:relative}
+  .search-row{display:flex;gap:6px;align-items:center}
+  .search-row input{flex:1;font-family:inherit;font-size:12px;padding:6px 8px;border:1px solid #ced4da;border-radius:6px;outline:none;background:#fff}
+  .search-row input:focus{border-color:#1971c2;box-shadow:0 0 0 2px rgba(25,113,194,.12)}
+  .search-row button{padding:5px 8px;font-size:11px}
+  .search-res{margin-top:6px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:6px;background:#fff;display:none}
+  .search-res.show{display:block}
+  .search-item{padding:5px 8px;font-size:11.5px;border-bottom:1px solid #f1f3f5;cursor:pointer;display:flex;flex-direction:column;gap:2px}
+  .search-item:last-child{border-bottom:none}
+  .search-item:hover,.search-item.active{background:#fff9db}
+  .search-item .top{display:flex;align-items:center;gap:6px;font-weight:600}
+  .search-item .sub{font-size:10.5px;color:var(--muted)}
+  .search-empty{padding:8px;font-size:11.5px;color:var(--muted);text-align:center}
+  #side{flex:1;overflow:auto;padding:11px}
   section.view{flex:1;position:relative;min-width:0;background:
     linear-gradient(0deg,rgba(0,0,0,.03) 1px,transparent 1px) 0 0/24px 24px,
     linear-gradient(90deg,rgba(0,0,0,.03) 1px,transparent 1px) 0 0/24px 24px,#fbfcfd}
@@ -31,13 +45,15 @@
   .sect{font-size:12px;font-weight:600;margin:12px 0 6px;color:#495057;display:flex;justify-content:space-between;align-items:center}
   .sect a{font-weight:400;font-size:11px;color:#1971c2;cursor:pointer}
   label.chk{display:flex;align-items:center;gap:6px;font-size:12px;padding:2px 0;cursor:pointer}
-  .dot{width:10px;height:10px;border-radius:3px;display:inline-block}
+  .dot{width:10px;height:10px;border-radius:3px;display:inline-block;flex-shrink:0}
   .tray{margin-bottom:7px} .tray .name{font-size:11px;color:#495057;display:flex;justify-content:space-between}
   .bar{height:6px;background:#e9ecef;border-radius:4px;overflow:hidden;margin-top:3px}
   .bar>i{display:block;height:100%;background:#4dabf7}
   .bar>i.warn{background:#f59f00} .bar>i.bad{background:#e03131}
   .viol{border:1px solid var(--line);border-left-width:3px;border-radius:6px;padding:5px 7px;margin-bottom:5px;font-size:11.5px}
   .viol.hard{border-left-color:#c92a2a} .viol.soft{border-left-color:#e67700} .viol.advisory{border-left-color:#1864ab}
+  .viol.clickable{cursor:pointer}
+  .viol.clickable:hover{background:#f8f9fa}
   .legend{position:absolute;left:12px;bottom:12px;background:rgba(255,255,255,.95);border:1px solid var(--line);
     border-radius:8px;padding:7px 10px;font-size:11px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;max-width:80%}
   .hint{position:absolute;right:12px;bottom:12px;font-size:11px;color:var(--muted);background:rgba(255,255,255,.9);
@@ -48,8 +64,10 @@
   .panel-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}
   .panel-head .t{font-size:14px;font-weight:600}
   .panel-head .c{font-size:11px;color:var(--muted)}
+  .btn-row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
   .kv{display:grid;grid-template-columns:70px 1fr;gap:4px 8px;font-size:12px;margin:8px 0}
   .kv .k{color:var(--muted)}
+  .link{color:#1971c2;cursor:pointer;text-decoration:underline}
   .boards{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
   .boards button{padding:3px 7px;font-size:11px}
   table.grid{border-collapse:collapse;font-size:8.5px;font-family:Consolas,monospace}
@@ -64,6 +82,7 @@
   .tag{display:inline-block;padding:0 5px;border-radius:8px;font-size:10px;border:1px solid var(--line);color:#495057}
   .tag.floor{background:#fff3bf;border-color:#ffe066}
   .tag.overhead{background:#e7f5ff;border-color:#a5d8ff}
+  .tag.fiber_duct{background:#f3d9fa;border-color:#da77f2;color:#862e9c}
   /* 设备版面 */
   .face{border:1px solid #adb5bd;border-radius:4px;background:linear-gradient(#f8f9fa,#e9ecef);
         padding:6px;margin:6px 0 2px;position:relative}
@@ -94,6 +113,39 @@
   .modal h4{margin:14px 0 4px;font-size:13px}
   .pill{display:inline-block;padding:1px 7px;border-radius:9px;font-size:10.5px;margin-right:4px}
   .pill.hard{background:#ffe3e3;color:#c92a2a}.pill.soft{background:#fff3bf;color:#e67700}.pill.advisory{background:#e7f5ff;color:#1864ab}
+
+  /* AI 助手右侧边栏 */
+  aside.ai-panel{width:0;border-right:none;border-left:1px solid var(--line);background:#fff;
+    display:none;flex-direction:column;min-height:0;overflow:hidden;flex-shrink:0}
+  aside.ai-panel.open{display:flex;width:390px}
+  .ai-hd{padding:10px 12px;border-bottom:1px solid var(--line);background:#f8f9fa;
+    display:flex;align-items:center;gap:6px}
+  .ai-hd .t{font-size:13px;font-weight:600;color:#1864ab}
+  .ai-hd .sp{flex:1}
+  .ai-hd button{padding:3px 7px;font-size:11px}
+  .ai-bar{padding:6px 12px;border-bottom:1px solid var(--line);background:#fbfcfd;
+    display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#495057}
+  .ai-bar label{display:flex;align-items:center;gap:5px;cursor:pointer}
+  .ai-msgs{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px;background:#f8f9fa}
+  .ai-msg{max-width:94%;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.6;word-break:break-word}
+  .ai-msg.user{align-self:flex-end;background:#1971c2;color:#fff;border-bottom-right-radius:2px}
+  .ai-msg.bot{align-self:flex-start;background:#fff;border:1px solid var(--line);color:#212529;border-bottom-left-radius:2px}
+  .ai-msg.err{align-self:flex-start;background:#fff5f5;border:1px solid #ffc9c9;color:#c92a2a}
+  .ai-msg code{background:#f1f3f5;padding:1px 4px;border-radius:4px;font-family:Consolas,monospace;font-size:11px;color:#c92a2a}
+  .ai-msg.user code{background:rgba(255,255,255,.2);color:#fff}
+  .ai-msg .net-ref{color:#1971c2;font-weight:600;cursor:pointer;text-decoration:underline}
+  .ai-msg .ai-approve{margin-top:8px;padding:8px;background:#fff9db;border:1px solid #fcc419;border-radius:6px}
+  .ai-msg .ai-approve .abtns{display:flex;gap:6px;margin-top:6px}
+  .ai-msg .ai-approve button.ok{background:#2f9e44;border-color:#2f9e44;color:#fff}
+  .ai-msg .ai-approve button.no{background:#fff;border-color:#e03131;color:#c92a2a}
+  .ai-chips{padding:7px 10px;border-top:1px solid var(--line);background:#fff;display:flex;flex-wrap:wrap;gap:5px}
+  .ai-chips button{font-size:11px;padding:3px 8px;border-radius:12px;background:#f1f3f5;border:1px solid #dee2e6;color:#495057}
+  .ai-chips button:hover{background:#e7f5ff;border-color:#74c0fc;color:#1864ab}
+  .ai-input{padding:8px 10px;border-top:1px solid var(--line);background:#fff;display:flex;gap:6px;align-items:flex-end}
+  .ai-input textarea{flex:1;resize:none;font-family:inherit;font-size:12px;padding:6px 8px;border:1px solid #ced4da;
+    border-radius:6px;outline:none;min-height:36px;max-height:110px;line-height:1.45}
+  .ai-input textarea:focus{border-color:#1971c2;box-shadow:0 0 0 2px rgba(25,113,194,.12)}
+  .ai-input button{height:36px;padding:0 12px}
 </style>
 </head>
 <body>
@@ -110,16 +162,51 @@
   <button id="btnTerms">端子与编号</button>
   <button id="btnNames">设备命名</button>
   <button onclick="location.href='/report'">校验报告</button>
+  <button id="btnAi">AI 助手</button>
   <button class="primary" id="btnRun">重新计算</button>
 </header>
 <main>
-  <aside id="aside"><div id="side"></div></aside>
+  <aside id="aside">
+    <div class="search-wrap">
+      <div class="search-row">
+        <input id="netSearch" type="text" placeholder="搜线号(GL-001 / XH-036) / 柜号 / 端子 / 备注…" autocomplete="off" />
+        <button id="btnClearSearch" title="清空搜索" style="display:none">✕</button>
+      </div>
+      <div class="search-res" id="searchRes"></div>
+    </div>
+    <div id="side"></div>
+  </aside>
   <section class="view">
     <canvas id="cv"></canvas>
     <div class="legend" id="legend"></div>
     <div class="hint" id="hint">滚轮缩放 · 拖动平移 · 双击复位 · 点柜看端子 · 点线看线缆</div>
     <div class="toast" id="toast"></div>
   </section>
+  <aside id="aiPanel" class="ai-panel">
+    <div class="ai-hd">
+      <span class="t">AI 规范与结果分析助手</span>
+      <span class="sp"></span>
+      <button id="btnAiReset" title="清空当前对话上下文">新对话</button>
+      <button id="btnAiClose" title="收起侧栏">✕</button>
+    </div>
+    <div class="ai-bar">
+      <label title="开启后仅以 A/B 级国标铁标作为强制依据，区分 C/D 级参考惯例">
+        <input type="checkbox" id="chkAiStrict" /> 设计签认模式（严分 A/B 与 C/D）
+      </label>
+      <span id="aiStatus" style="color:#868e96">就绪</span>
+    </div>
+    <div class="ai-msgs" id="aiMsgs"></div>
+    <div class="ai-chips" id="aiChips">
+      <button data-q="请帮我全面解读当前正在运行的工程布线结果，包括布通率、走线架负载和合规性。">解读当前布线结果</button>
+      <button data-q="当前工程有哪些校验告警或违规？具体原因和改进建议是什么？">分析当前校验告警</button>
+      <button data-q="本系统是如何实现强弱电隔离、光缆专用槽道及最小弯曲半径校验（R17）的？">规范与 R17 依据</button>
+      <button data-q="请介绍一下本系统的整体技术架构、输入输出以及验收可靠性保障机制。">软件功能与可靠性</button>
+    </div>
+    <div class="ai-input">
+      <textarea id="aiInput" rows="1" placeholder="提问项目原理、规范条款，或分析当前布线结果…（Enter 发送）"></textarea>
+      <button class="primary" id="btnAiSend">发送</button>
+    </div>
+  </aside>
 </main>
 
 <div class="modal" id="modal">
@@ -132,27 +219,41 @@
 </div>
 
 <script>
-const COLORS={power:"#d9480f",signal:"#1971c2",comm:"#2f9e44",ground:"#868e96"};
-const NAMES={power:"电源",signal:"信号",comm:"通信",ground:"接地"};
+const COLORS={power:"#d9480f",signal:"#1971c2",comm:"#2f9e44",fiber:"#9c36b5",ground:"#868e96"};
+const NAMES={power:"电源",signal:"信号",comm:"通信",fiber:"光缆",ground:"接地"};
 const KIND={normal:"普通",ring:"电源环连",drain:"排流线"};
-const RT={overhead:"上走线架",floor:"地面走线槽",wall:"沿墙线槽",riser:"柜顶引下"};
+const RT={overhead:"上走线架",fiber_duct:"专用光纤槽道",floor:"地面走线槽",wall:"沿墙线槽",riser:"柜顶引下"};
 let STATE=null,CATALOG=null,RULES=null;
 let ghost=false;
-let mode="2d",bundleMode=true,visible={power:true,signal:true,comm:true,ground:true};
-let rtVisible={overhead:true,floor:true,wall:true};
+let mode="2d",bundleMode=true,visible={power:true,signal:true,comm:true,fiber:true,ground:true};
+let rtVisible={overhead:true,fiber_duct:true,floor:true,wall:true};
 let view={scale:1,tx:0,ty:0},bbox=null;
 let selCab=null,selNet=null,selBoard=null,selBundle=null,modelOf={};
 const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
 const el=id=>document.getElementById(id);
 
-/* ---------------- 坐标 ---------------- */
+/* ---------------- 坐标与画布尺寸同步 ---------------- */
 function bboxOf(st){let a=1e9,b=1e9,c=-1e9,d=-1e9;
   for(const r of st.rooms)for(const p of r.polygon){a=Math.min(a,p[0]);b=Math.min(b,p[1]);c=Math.max(c,p[0]);d=Math.max(d,p[1]);}
   return {minx:a,miny:b,maxx:c,maxy:d};}
-function fit(){
+
+function syncCanvasSize(){
   const dpr=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
-  cv.width=w*dpr;cv.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
-  if(!bbox)return;
+  if(!w||!h)return false;
+  const tw=Math.round(w*dpr),th=Math.round(h*dpr);
+  if(cv.width!==tw||cv.height!==th){
+    cv.width=tw;cv.height=th;
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    return true;
+  }
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  return false;
+}
+
+function fit(){
+  syncCanvasSize();
+  const w=cv.clientWidth,h=cv.clientHeight;
+  if(!bbox||!w||!h)return;
   if(mode==="2d"){
     const pad=36;
     view.scale=Math.min((w-pad*2)/(bbox.maxx-bbox.minx),(h-pad*2)/(bbox.maxy-bbox.miny));
@@ -162,7 +263,11 @@ function fit(){
     fit3D();
   }
 }
+
 const T2=(x,y)=>[x*view.scale+view.tx,(bbox.maxy-y)*view.scale+view.ty];
+// 修复：T2 已经把 -bbox.minx*view.scale 算进 view.tx，反算世界坐标不应再加 bbox.minx
+const toWorld=(sx,sy)=>[(sx-view.tx)/view.scale,bbox.maxy-(sy-view.ty)/view.scale];
+
 let cam={yaw:-38,pitch:26,zscale:1};
 function projRaw(x,y,z){
   const cx=(bbox.minx+bbox.maxx)/2, cy=(bbox.miny+bbox.maxy)/2;
@@ -173,7 +278,6 @@ function projRaw(x,y,z){
   return [rx, ry*Math.sin(pi)-(z*cam.zscale)*Math.cos(pi)];
 }
 function P3(x,y,z){const q=projRaw(x,y,z);return [q[0]*view.scale+view.tx,q[1]*view.scale+view.ty];}
-const toWorld=(sx,sy)=>[(sx-view.tx)/view.scale+bbox.minx,bbox.maxy-(sy-view.ty)/view.scale];
 
 function fit3D(){
   const w=cv.clientWidth,h=cv.clientHeight,pad=46;
@@ -199,22 +303,56 @@ function recenter3D(){
   view.ty=(h-(y0+y1)*view.scale)/2;
 }
 
+function focusNet2D(r){
+  if(!r||!r.points||!r.points.length||mode!=="2d")return;
+  syncCanvasSize();
+  const w=cv.clientWidth,h=cv.clientHeight,pad=90;
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const p of r.points){x0=Math.min(x0,p[0]);x1=Math.max(x1,p[0]);y0=Math.min(y0,p[1]);y1=Math.max(y1,p[1]);}
+  const spanX=Math.max(1800,x1-x0),spanY=Math.max(1800,y1-y0);
+  view.scale=Math.min((w-pad*2)/spanX,(h-pad*2)/spanY,0.32);
+  const cx=(x0+x1)/2,cy=(y0+y1)/2;
+  view.tx=w/2-cx*view.scale;
+  view.ty=h/2-(bbox.maxy-cy)*view.scale;
+}
+
 /* ---------------- 绘制 ---------------- */
 function draw(){
   if(!STATE)return;
+  // 修复：每次绘制前确保 canvas 内部像素尺寸与 CSS 尺寸严格一致，杜绝侧栏变宽导致的点击偏移
+  syncCanvasSize();
   ctx.clearRect(0,0,cv.clientWidth,cv.clientHeight);
   mode==="2d"?draw2D():draw3D();
   const h=document.getElementById("hint");
   if(h){
     h.textContent = mode==="2d"
       ? (bundleMode
-         ? "线束视图：同一走线架上的同类线合并成一条粗线（数字=根数）；切「逐根」看单根路径"
-         : "逐根视图：每根线按车道错开绘制；滚轮放大可分辨")
+         ? "线束视图：同一走线架上的同类线合并成一条粗线（数字=根数）；切「逐根」或搜索线号看单根路径"
+         : "逐根视图：每根线按车道错开绘制；滚轮放大可分辨，选中线缆将高亮置顶")
       : "3D：右键拖动（或 Shift+左键）旋转 · 左键平移 · 滚轮缩放 · 双击复位";
   }
 }
 
 function trayVisible(t){return rtVisible[t.route_type||"overhead"]!==false;}
+
+function drawHighlightedNet2D(r){
+  if(!r||!r.points||r.points.length<2)return;
+  const P=T2;
+  ctx.save();
+  ctx.beginPath();
+  r.points.forEach((p,i)=>{const q=P(p[0],p[1]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
+  ctx.strokeStyle="#ffe066";ctx.lineWidth=7;ctx.lineCap="round";ctx.lineJoin="round";ctx.globalAlpha=0.9;ctx.stroke();
+  ctx.strokeStyle=COLORS[r.cls]||"#1971c2";ctx.lineWidth=3;ctx.globalAlpha=1;ctx.stroke();
+  // 起止端点标记
+  const ps=P(r.points[0][0],r.points[0][1]),pe=P(r.points[r.points.length-1][0],r.points[r.points.length-1][1]);
+  for(const [pt,lb] of [[ps,"起"],[pe,"终"]]){
+    ctx.beginPath();ctx.arc(pt[0],pt[1],6.5,0,Math.PI*2);
+    ctx.fillStyle="#f59f00";ctx.fill();ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.stroke();
+    ctx.fillStyle="#fff";ctx.font="bold 8px Microsoft YaHei";ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText(lb,pt[0],pt[1]+0.5);
+  }
+  ctx.restore();
+}
 
 function draw2D(){
   const st=STATE,P=T2;
@@ -232,15 +370,17 @@ function draw2D(){
   }
   for(const t of st.trays){
     if(!trayVisible(t))continue;
-    const floor=(t.route_type==="floor");
+    const floor=(t.route_type==="floor"),fduct=(t.route_type==="fiber_duct");
     ctx.beginPath();t.points.forEach((p,i)=>{const q=P(p[0],p[1]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
-    ctx.strokeStyle=floor?"#f1e3b3":"#e9ecef";ctx.lineWidth=floor?7:9;ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();
-    ctx.strokeStyle=floor?"#c9a227":"#adb5bd";ctx.lineWidth=1;
-    ctx.setLineDash(floor?[3,3]:[6,4]);ctx.stroke();ctx.setLineDash([]);
+    ctx.strokeStyle=fduct?"#fff3bf":(floor?"#f1e3b3":"#e9ecef");ctx.lineWidth=fduct?8:(floor?7:9);ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();
+    ctx.strokeStyle=fduct?"#f08c00":(floor?"#c9a227":"#adb5bd");ctx.lineWidth=fduct?1.2:1;
+    ctx.setLineDash(fduct?[5,3]:(floor?[3,3]:[6,4]));ctx.stroke();ctx.setLineDash([]);
     const mid=t.points[Math.floor(t.points.length/2)],q=P(mid[0],mid[1]);
-    ctx.fillStyle=floor?"#b08900":"#868e96";ctx.font="9px Microsoft YaHei";ctx.textAlign="center";
-    ctx.fillText(`${t.id}${floor?"（地面）":""}`,q[0],q[1]-6);
+    ctx.fillStyle=fduct?"#d9480f":(floor?"#b08900":"#868e96");ctx.font="9px Microsoft YaHei";ctx.textAlign="center";
+    ctx.fillText(`${t.id}${fduct?"（光纤槽）":(floor?"（地面）":"")}`,q[0],q[1]-6);
   }
+
+  const selRoute=selNet?st.routes.find(x=>x.net===selNet):null;
 
   if(bundleMode){
     const placed=[];
@@ -248,35 +388,37 @@ function draw2D(){
       if(!visible[b.cls])continue;
       const tray=st.trays.find(t=>t.id===b.tray);
       if(tray&&!trayVisible(tray))continue;
-      // 线束画"实际被占用的那些段"，与逐根路径一致，不会出现"线束走了整条架、单根只走一段"
       const segs=(b.segs&&b.segs.length)?b.segs:[[b.points[0],b.points[b.points.length-1]]];
-      let longest=null,llen=-1,labelPt=null;
+      let llen=-1,labelPt=null;
       ctx.strokeStyle=COLORS[b.cls];ctx.lineWidth=Math.min(9,2.2+Math.log2(b.count+1)*1.6);
-      ctx.globalAlpha=.85;ctx.lineCap="round";ctx.lineJoin="round";
+      ctx.globalAlpha=selRoute?0.18:0.85;ctx.lineCap="round";ctx.lineJoin="round";
       for(const sg of segs){
         const a=P(sg[0][0],sg[0][1]),c=P(sg[1][0],sg[1][1]);
         ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(c[0],c[1]);ctx.stroke();
         const len=Math.hypot(c[0]-a[0],c[1]-a[1]);
-        if(len>llen){llen=len;longest=[a,c];labelPt=[(a[0]+c[0])/2,(a[1]+c[1])/2];}
+        if(len>llen){llen=len;labelPt=[(a[0]+c[0])/2,(a[1]+c[1])/2];}
       }
       ctx.globalAlpha=1;
-      if(labelPt)labelAt([labelPt],`${NAMES[b.cls]} ×${b.count}`,COLORS[b.cls],placed);
+      if(labelPt&&!selRoute)labelAt([labelPt],`${NAMES[b.cls]} ×${b.count}`,COLORS[b.cls],placed);
     }
   }else{
-    const rs2=[...st.routes].sort((a,b)=>(a.net===selNet?1:0)-(b.net===selNet?1:0));
-    for(const r of rs2){
+    for(const r of st.routes){
+      if(r.net===selNet)continue;
       if(!visible[r.cls])continue;
       if(!routeRtVisible(r))continue;
-      const dim=selCab&&r.src!==selCab&&r.dst!==selCab,hi=selNet===r.net;
+      const dim=(selCab&&r.src!==selCab&&r.dst!==selCab)||(selNet&&r.net!==selNet);
       ctx.beginPath();r.points.forEach((p,i)=>{const q=P(p[0],p[1]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});
-      ctx.strokeStyle=COLORS[r.cls]||"#343a40";ctx.lineWidth=hi?2.8:1.3;
-      ctx.globalAlpha=hi?1:(dim?0.1:0.75);ctx.lineJoin="round";ctx.stroke();ctx.globalAlpha=1;
+      ctx.strokeStyle=COLORS[r.cls]||"#343a40";ctx.lineWidth=1.3;
+      ctx.globalAlpha=dim?0.1:0.75;ctx.lineJoin="round";ctx.stroke();ctx.globalAlpha=1;
     }
   }
+
   for(const c of st.cabinets){
     const a=P(c.x,c.y+c.d);
-    ctx.fillStyle=selCab===c.id?"#fff3bf":"#e7f5ff";
-    ctx.strokeStyle=selCab===c.id?"#f59f00":"#1c7ed6";ctx.lineWidth=selCab===c.id?1.8:0.9;
+    const isEnd=selRoute&&(c.id===selRoute.src||c.id===selRoute.dst);
+    const isSel=selCab===c.id||isEnd;
+    ctx.fillStyle=isSel?"#fff3bf":"#e7f5ff";
+    ctx.strokeStyle=isSel?"#f59f00":"#1c7ed6";ctx.lineWidth=isSel?1.8:0.9;
     ctx.fillRect(a[0],a[1],c.w*view.scale,c.d*view.scale);
     ctx.strokeRect(a[0],a[1],c.w*view.scale,c.d*view.scale);
     const q=P(c.x+c.w/2,c.y+c.d/2);
@@ -286,6 +428,9 @@ function draw2D(){
     if(view.scale>0.05)ctx.fillText(c.name,q[0],a[1]-1);
   }
   ctx.textBaseline="alphabetic";
+
+  // 选中的单根线缆始终绘制在最上层并带黄色光晕，确保任何模式下清晰可见
+  if(selRoute)drawHighlightedNet2D(selRoute);
 }
 
 /* 标签避让：同一位置逐级下移/右移，直到不与已放置标签相交 */
@@ -314,7 +459,8 @@ function depthAt(x,y){
 function drawCab3D(c){
   const corners=[[c.x,c.y],[c.x+c.w,c.y],[c.x+c.w,c.y+c.d],[c.x,c.y+c.d]];
   const base=corners.map(p=>P3(p[0],p[1],0)),top=corners.map(p=>P3(p[0],p[1],c.h));
-  const sel=selCab===c.id;
+  const selRoute=selNet?STATE.routes.find(x=>x.net===selNet):null;
+  const sel=selCab===c.id||(selRoute&&(c.id===selRoute.src||c.id===selRoute.dst));
   for(let i=0;i<4;i++){
     const j=(i+1)%4;
     ctx.beginPath();ctx.moveTo(base[i][0],base[i][1]);ctx.lineTo(base[j][0],base[j][1]);
@@ -340,11 +486,11 @@ function draw3D(){
     ctx.closePath();ctx.fillStyle="rgba(248,249,250,.92)";ctx.fill();ctx.strokeStyle="#adb5bd";ctx.lineWidth=1;ctx.stroke();
   }
   const items=[];
-  // 走线架：按"段"入队，参与统一深度排序（不再整体压在最上层）
   for(const t of st.trays){
     if(!trayVisible(t))continue;
     const floor=(t.route_type==="floor");
-    const color=floor?"rgba(201,162,39,.85)":(t.allowed.includes("power")?"rgba(217,72,15,.5)":"rgba(25,113,194,.45)");
+    const fduct=(t.route_type==="fiber_duct");
+    const color=fduct?"rgba(245,159,0,.78)":(floor?"rgba(201,162,39,.85)":(t.allowed.includes("power")?"rgba(217,72,15,.5)":"rgba(25,113,194,.45)"));
     for(let i=0;i<t.points.length-1;i++){
       const a=t.points[i],b=t.points[i+1];
       const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];
@@ -369,24 +515,25 @@ function draw3D(){
       ctx.fillText(t.id+" "+(t.elevation/1000).toFixed(1)+"m",q[0]+4,q[1]-5);
     }});
   }
-  // 柜体
   for(const c of st.cabinets)items.push({d:depthAt(c.x+c.w/2,c.y+c.d/2),draw:()=>drawCab3D(c)});
-  // 线缆：逐段入队，和柜体/走线架一起排序 => 遮挡正确
   for(const r of st.routes){
     if(!visible[r.cls]||!r.pts3||r.pts3.length<2)continue;
     if(!routeRtVisible(r))continue;
-    const dim=selCab&&r.src!==selCab&&r.dst!==selCab;
     const hi=selNet===r.net;
-    const alpha=hi?1:(dim?0.10:0.7);
+    const dim=(selCab&&r.src!==selCab&&r.dst!==selCab)||(selNet&&!hi);
+    const alpha=hi?1:(dim?0.08:0.7);
     for(let i=0;i<r.pts3.length-1;i++){
       const a=r.pts3[i],b=r.pts3[i+1];
-      const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2,mz=(a[2]+b[2])/2;
+      const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;
       const d=depthAt(mx,my)+(hi?1e6:0);
       items.push({d,draw:()=>{
         const p1=P3(a[0],a[1],a[2]),p2=P3(b[0],b[1],b[2]);
         ctx.beginPath();ctx.moveTo(p1[0],p1[1]);ctx.lineTo(p2[0],p2[1]);
+        if(hi){
+          ctx.strokeStyle="#ffe066";ctx.lineWidth=6;ctx.globalAlpha=0.9;ctx.stroke();
+        }
         ctx.strokeStyle=COLORS[r.cls]||"#343a40";
-        ctx.lineWidth=hi?2.8:1.1;ctx.globalAlpha=alpha;ctx.stroke();ctx.globalAlpha=1;
+        ctx.lineWidth=hi?3:1.1;ctx.globalAlpha=alpha;ctx.stroke();ctx.globalAlpha=1;
       }});
     }
   }
@@ -399,17 +546,84 @@ function routeRtVisible(r){
   return r.path.some(p=>p.type==="riser"?true:rtVisible[p.type]!==false);
 }
 
+/* ---------------- 线缆搜索 ---------------- */
+function searchRoutes(q){
+  if(!STATE||!q)return [];
+  const kw=q.trim().toLowerCase();
+  if(!kw)return [];
+  const cabMap={};
+  for(const c of STATE.cabinets)cabMap[c.id]=c;
+  return STATE.routes.filter(r=>{
+    const sc=cabMap[r.src],dc=cabMap[r.dst];
+    const hay=[
+      r.net, r.cls, NAMES[r.cls]||"", KIND[r.kind]||"",
+      r.src, sc?sc.name:"", sc?sc.code:"", r.src_term, r.src_tid||"",
+      r.dst, dc?dc.name:"", dc?dc.code:"", r.dst_term, r.dst_tid||"",
+      r.note||""
+    ].join(" ").toLowerCase();
+    return kw.split(/\s+/).every(tok=>hay.includes(tok));
+  });
+}
+
+function updateSearchUI(){
+  const inp=el("netSearch"),box=el("searchRes"),clr=el("btnClearSearch");
+  const q=inp.value.trim();
+  clr.style.display=q?"inline-block":"none";
+  if(!q){box.classList.remove("show");box.innerHTML="";return;}
+  const hits=searchRoutes(q);
+  if(!hits.length){
+    box.innerHTML=`<div class="search-empty">未找到匹配「${q.replace(/</g,"&lt;")}」的线缆</div>`;
+    box.classList.add("show");
+    return;
+  }
+  box.innerHTML=hits.slice(0,40).map(r=>`
+    <div class="search-item ${selNet===r.net?"active":""}" onclick="selectNetFromSearch('${r.net}')">
+      <div class="top">
+        <span class="dot" style="background:${COLORS[r.cls]||"#343a40"}"></span>
+        <span>${r.net}</span>
+        <span style="font-weight:400;color:#495057">${NAMES[r.cls]||r.cls} · ${r.length_m}m</span>
+      </div>
+      <div class="sub">${cabName(r.src)}:${r.src_term} → ${cabName(r.dst)}:${r.dst_term}${r.note?" · "+r.note:""}</div>
+    </div>`).join("")+(hits.length>40?`<div class="search-empty">共 ${hits.length} 条，仅显示前 40 条</div>`:"");
+  box.classList.add("show");
+}
+
+function selectNetFromSearch(id){
+  el("searchRes").classList.remove("show");
+  pickNet(id,true);
+}
+
+el("netSearch").addEventListener("input",updateSearchUI);
+el("netSearch").addEventListener("focus",()=>{if(el("netSearch").value.trim())updateSearchUI();});
+el("netSearch").addEventListener("keydown",e=>{
+  if(e.key==="Enter"){
+    const hits=searchRoutes(el("netSearch").value);
+    if(hits.length){e.preventDefault();selectNetFromSearch(hits[0].net);}
+  }else if(e.key==="Escape"){
+    el("searchRes").classList.remove("show");
+  }
+});
+el("btnClearSearch").onclick=()=>{el("netSearch").value="";updateSearchUI();};
+
 /* ---------------- 侧栏 ---------------- */
 function cabName(id){const c=STATE.cabinets.find(x=>x.id===id);return c?`${c.name}(${c.code})`:id;}
 function modelOfCab(c){const t=(CATALOG&&CATALOG.types&&CATALOG.types[c.name])||null;
   const ms=t?t.models:[];const id=modelOf[c.id]||(ms[0]&&ms[0].id);return ms.find(m=>m.id===id)||ms[0]||null;}
+
+function setAsideWide(wide){
+  const aside=el("aside");
+  const changed=aside.classList.contains("wide")!==wide;
+  aside.classList.toggle("wide",wide);
+  // 侧栏宽度变化后立即同步画布像素尺寸，保证点击坐标与显示画面完全一致
+  if(changed){syncCanvasSize();}
+}
 
 function renderSide(){
   const st=STATE,aside=el("aside"),box=el("side");
   if(selCab)return renderCabinet(st,aside,box);
   if(selBundle)return renderBundle(st,aside,box);
   if(selNet)return renderNet(st,aside,box);
-  aside.classList.remove("wide");
+  setAsideWide(false);
   const s=st.stats;
   const cards=[["线缆",s.nets],["已布线",s.routed],["总长 m",s.length_m],["硬性违规",s.hard],
                ["端子",s.terminals],["端子板",s.boards]];
@@ -427,8 +641,11 @@ function renderSide(){
       onchange="rtVisible['${k}']=this.checked;draw()">${RT[k]}</label>`).join("")}
     <div class="sect">走线架负载</div>${trays}
     <div class="sect">校验结果 <a onclick="location.href='/report'">完整报告</a></div>
-    ${v.length?v.slice(0,25).map(x=>`<div class="viol ${x.severity}"><b>${x.rule_id} ${x.title}</b>
-      <div>${x.detail}</div></div>`).join(""):"<div style='font-size:12px;color:#2f9e44'>未发现违规</div>"}`;
+    ${v.length?v.slice(0,25).map(x=>{
+      const isNet=st.routes.some(r=>r.net===x.target);
+      return `<div class="viol ${x.severity} ${isNet?"clickable":""}" ${isNet?`onclick="pickNet('${x.target}',true)"`:""}><b>${x.rule_id} ${x.title}</b>
+        <div>${x.detail}</div></div>`;
+    }).join(""):"<div style='font-size:12px;color:#2f9e44'>未发现违规</div>"}`;
 }
 
 function renderCabinet(st,aside,box){
@@ -437,7 +654,7 @@ function renderCabinet(st,aside,box){
   if(!selBoard||!boards.some(b=>b.id===selBoard))selBoard=boards[0]?boards[0].id:null;
   const board=boards.find(b=>b.id===selBoard);
   const model=modelOfCab(c);
-  aside.classList.add("wide");
+  setAsideWide(true);
   const nets=Object.entries(c.terminals||{});
   const grid=board?boardGrid(c,board):"";
   const face=model?faceplate(c,model,boards):"";
@@ -455,7 +672,7 @@ function renderCabinet(st,aside,box){
       ${b.id} · ${b.layout} · ${b.used}/${b.count}</button>`).join("")}</div>
     ${grid}
     <div class="sect">本柜在用端子</div>
-    <div class="nets">${nets.length?nets.map(([key,ids])=>`<div class="net-row ${ids.includes(selNet)?"sel":""}" onclick="pickNet('${ids[0]}')">
+    <div class="nets">${nets.length?nets.map(([key,ids])=>`<div class="net-row ${ids.includes(selNet)?"sel":""}" onclick="pickNet('${ids[0]}',true)">
       <span style="font-weight:600">${key}</span> <span class="m">${ids.map(id=>{const r=st.routes.find(x=>x.net===id);
         return r?`${id}·${NAMES[r.cls]}`:id}).join(" / ")}</span></div>`).join(""):"<div class='m' style='color:#868e96;font-size:11px'>无</div>"}</div>`;
 }
@@ -467,9 +684,9 @@ function boardGrid(c,board){
     for(let col=1;col<=board.cols;col++){
       let key,seq;
       if(board.kind==="side"){seq=(col-1)*board.rows+(r-1);key=`${board.id}${String(col).padStart(2,"0")}-${String(r).padStart(2,"0")}`;}
-      else if(board.kind==="zero"){seq=(r-1)*board.cols+(col-1)+1;key=`${board.id}-${seq}`;}
-      else {seq=r-1;key=`${board.id}-${r}`;}
-      const ids=(c.terminals||{})[key];
+      else if(board.kind==="zero"){seq=(r-1)*board.cols+(col-1)+1;key=`${board.id}-${String(seq).padStart(2,"0")}`;}
+      else {seq=r;key=`${board.id}-${String(r).padStart(2,"0")}`;}
+      const altKey=key.replace(/-0(\d)$/,"-$1");const ids=(c.terminals||{})[key]||(c.terminals||{})[altKey];const hitKey=(c.terminals||{})[key]?key:altKey;
       let bg="transparent",cls="";
       if(ids&&ids.length){
         const r0=STATE.routes.find(x=>x.net===ids[0]);
@@ -477,7 +694,7 @@ function boardGrid(c,board){
         if(selNet&&ids.includes(selNet))cls+=" sel";
       }
       tr+=`<td class="${cls}" style="background:${bg}" title="${key}${ids?"："+ids.join("/"):""}"
-        ${ids?`onclick="pickTerm('${key}')"`:""}>${board.kind==="side"?String(r):seq}</td>`;
+        ${ids?`onclick="pickTerm('${hitKey}')"`:""}>${board.kind==="side"?String(r):seq}</td>`;
     }
     rows.push(tr+"</tr>");
   }
@@ -497,10 +714,10 @@ function faceplate(c,model,boards){
   const zeroHtml=(b)=>{
     let s=`<div style="font-size:9px;color:#868e96">${b.id} 零层端子（2×18）</div><div class="zero">`;
     for(let i=1;i<=b.count;i++){
-      const key=`${b.id}-${i}`,ids=(c.terminals||{})[key];
+      const key=`${b.id}-${String(i).padStart(2,"0")}`,alt=`${b.id}-${i}`,ids=(c.terminals||{})[key]||(c.terminals||{})[alt],hitKey=(c.terminals||{})[key]?key:alt;
       const r0=ids&&STATE.routes.find(x=>x.net===ids[0]);
       s+=`<i style="background:${ids?(COLORS[r0?r0.cls:"signal"]):"#dee2e6"}" class="${ids?"on":""}"
-           title="${key}${ids?"："+ids.join("/"):""}" ${ids?`onclick="pickTerm('${key}')"`:""}></i>`;
+           title="${key}${ids?"："+ids.join("/"):""}" ${ids?`onclick="pickTerm('${hitKey}')"`:""}></i>`;
     }
     return s+"</div>";
   };
@@ -524,9 +741,9 @@ function faceplate(c,model,boards){
 }
 
 function renderBundle(st,aside,box){
-  const b=selBundle;aside.classList.remove("wide");
+  const b=selBundle;setAsideWide(false);
   const list=b.nets.map(id=>{const r=st.routes.find(x=>x.net===id);if(!r)return "";
-    return `<div class="net-row ${selNet===id?"sel":""}" onclick="pickNet('${id}')">
+    return `<div class="net-row ${selNet===id?"sel":""}" onclick="pickNet('${id}',true)">
       <span style="font-weight:600">${id}</span> <span class="m">${cabName(r.src).split("(")[0]} → ${cabName(r.dst).split("(")[0]} · ${r.length_m}m</span></div>`;}).join("");
   box.innerHTML=`<div class="panel-head"><div><div class="t">${b.tray} ${NAMES[b.cls]}线束 ×${b.count}</div>
     <div class="c">点线号看单根路径</div></div></div>
@@ -535,24 +752,51 @@ function renderBundle(st,aside,box){
 }
 
 function renderNet(st,aside,box){
-  const r=st.routes.find(x=>x.net===selNet);aside.classList.remove("wide");
+  const r=st.routes.find(x=>x.net===selNet);
+  if(!r){selNet=null;return renderSide();}
+  setAsideWide(false);
   const path=(r.path||[]).map(p=>`<span class="tag ${p.type}">${p.label} ${p.length_m}m</span>`).join(" → ");
   box.innerHTML=`<div class="panel-head"><div><div class="t">${r.net} <span class="c">${KIND[r.kind]||""}</span></div>
     <div class="c">${r.note||""}</div></div></div>
-    <button onclick="selNet=null;renderSide();draw()">← 返回总览</button>
+    <div class="btn-row">
+      <button onclick="selNet=null;renderSide();draw()">← 返回总览</button>
+      <button onclick="focusNet2D(STATE.routes.find(x=>x.net===selNet));draw()">定位该线</button>
+      <button onclick="fit();draw()">全局视图</button>
+    </div>
     <div class="kv">
-      <div class="k">线类</div><div>${NAMES[r.cls]||r.cls}</div>
-      <div class="k">起点</div><div>${cabName(r.src)} : <b>${r.src_term}</b></div>
-      <div class="k">终点</div><div>${cabName(r.dst)} : <b>${r.dst_term}</b></div>
+      <div class="k">线类</div><div><span class="dot" style="background:${COLORS[r.cls]||"#343a40"};margin-right:4px"></span>${NAMES[r.cls]||r.cls}</div>
+      <div class="k">起点</div><div><span class="link" onclick="pickCab('${r.src}')">${cabName(r.src)}</span> : <b>${r.src_term}</b></div>
+      <div class="k">终点</div><div><span class="link" onclick="pickCab('${r.dst}')">${cabName(r.dst)}</span> : <b>${r.dst_term}</b></div>
       <div class="k">端子编号</div><div style="font-size:10.5px">${r.src_tid} → ${r.dst_tid}</div>
       <div class="k">长度</div><div>${r.length_m} m</div>
       <div class="k">拐点</div><div>${r.corners}</div>
-      <div class="k">规格</div><div>${r.core} mm² × ${r.cores} 芯 ${r.shielded?"屏蔽":""}（外径 ${r.od}mm）</div>
+      <div class="k">规格</div><div>${r.cls==="fiber"?`${r.cores} 芯光缆（外径 ${r.od}mm，最小弯曲半径 ${r.min_bend_r||60}mm）`:`${r.core} mm² × ${r.cores} 芯 ${r.shielded?"屏蔽":""}（外径 ${r.od}mm）`}</div>
     </div>
     <div class="sect">走线方式</div><div>${path}</div>`;
 }
 
-/* ---------------- 点击 ---------------- */
+function pickCab(id){
+  selCab=id;selBoard=null;selNet=null;selBundle=null;
+  renderSide();draw();
+}
+
+function pickNet(id,focus=false){
+  const r=STATE&&STATE.routes.find(x=>x.net===id);
+  if(!r)return;
+  selNet=id;selCab=null;selBundle=null;
+  visible[r.cls]=true;
+  if(r.path)for(const p of r.path)if(p.type!=="riser")rtVisible[p.type]=true;
+  if(bundleMode&&mode==="2d"){
+    bundleMode=false;
+    el("btnBundle").classList.remove("on");
+    el("btnBundle").textContent="逐根";
+  }
+  renderSide();
+  if(focus&&mode==="2d")focusNet2D(r);
+  draw();
+}
+
+/* ---------------- 点击与交互 ---------------- */
 function hitCab2D(sx,sy){const [wx,wy]=toWorld(sx,sy);
   for(const c of STATE.cabinets)if(wx>=c.x&&wx<=c.x+c.w&&wy>=c.y&&wy<=c.y+c.d)return c.id;return null;}
 function segDist(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy;
@@ -574,7 +818,33 @@ function hitNet(sx,sy){let best=null,bd=mode==="3d"?10:8;
     for(let i=0;i<pts.length-1;i++){const d=segDist(sx,sy,pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1]);
       if(d<bd){bd=d;best=r.net;}}}
   return best;}
+
+let drag=null,rot=null,moved=false;
+cv.addEventListener("contextmenu",e=>e.preventDefault());
+cv.addEventListener("mousedown",e=>{
+  moved=false;
+  if(mode==="3d"&&(e.button===2||e.shiftKey)){
+    rot={x:e.clientX,y:e.clientY,yaw:cam.yaw,pitch:cam.pitch};
+    cv.classList.add("drag");return;
+  }
+  drag={x:e.clientX,y:e.clientY,tx:view.tx,ty:view.ty};cv.classList.add("drag");
+});
+addEventListener("mouseup",()=>{drag=null;rot=null;cv.classList.remove("drag");});
+addEventListener("mousemove",e=>{
+  if(rot){
+    if(Math.hypot(e.clientX-rot.x,e.clientY-rot.y)>3)moved=true;
+    cam.yaw=rot.yaw+(e.clientX-rot.x)*0.32;
+    cam.pitch=Math.max(8,Math.min(78,rot.pitch-(e.clientY-rot.y)*0.22));
+    recenter3D();draw();return;
+  }
+  if(!drag)return;
+  if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>3)moved=true;
+  view.tx=drag.tx+(e.clientX-drag.x);view.ty=drag.ty+(e.clientY-drag.y);draw();
+});
+
 cv.addEventListener("click",e=>{
+  if(moved)return; // 拖动平移/旋转后不误触点击
+  syncCanvasSize();
   const rc=cv.getBoundingClientRect(),sx=e.clientX-rc.left,sy=e.clientY-rc.top;
   let cab=null;
   if(mode==="2d")cab=hitCab2D(sx,sy);
@@ -585,29 +855,12 @@ cv.addEventListener("click",e=>{
   else{const n=hitNet(sx,sy);if(n){selNet=n;selCab=null;selBundle=null;}}
   renderSide();draw();
 });
-let drag=null,rot=null;
-cv.addEventListener("contextmenu",e=>e.preventDefault());
-cv.addEventListener("mousedown",e=>{
-  if(mode==="3d"&&(e.button===2||e.shiftKey)){
-    rot={x:e.clientX,y:e.clientY,yaw:cam.yaw,pitch:cam.pitch};
-    cv.classList.add("drag");return;
-  }
-  drag={x:e.clientX,y:e.clientY,tx:view.tx,ty:view.ty};cv.classList.add("drag");
-});
-addEventListener("mouseup",()=>{drag=null;rot=null;cv.classList.remove("drag");});
-addEventListener("mousemove",e=>{
-  if(rot){
-    cam.yaw=rot.yaw+(e.clientX-rot.x)*0.32;
-    cam.pitch=Math.max(8,Math.min(78,rot.pitch-(e.clientY-rot.y)*0.22));
-    recenter3D();draw();return;
-  }
-  if(!drag)return;
-  view.tx=drag.tx+(e.clientX-drag.x);view.ty=drag.ty+(e.clientY-drag.y);draw();
-});
+
 cv.addEventListener("wheel",e=>{e.preventDefault();const f=e.deltaY<0?1.12:1/1.12,rc=cv.getBoundingClientRect();
   const mx=e.clientX-rc.left,my=e.clientY-rc.top;view.tx=mx-(mx-view.tx)*f;view.ty=my-(my-view.ty)*f;view.scale*=f;draw();},{passive:false});
 cv.addEventListener("dblclick",()=>{cam.yaw=-38;cam.pitch=26;fit();draw();});
 addEventListener("keydown",e=>{
+  if(document.activeElement===el("netSearch")||document.activeElement===el("aiInput"))return;
   if(mode!=="3d")return;
   const step=e.shiftKey?10:3;
   if(e.key==="ArrowLeft")cam.yaw-=step;
@@ -617,7 +870,11 @@ addEventListener("keydown",e=>{
   else return;
   e.preventDefault();recenter3D();draw();
 });
-function pickNet(id){selNet=id;selCab=null;selBundle=null;renderSide();draw();}
+
+// 监听画布容器尺寸变化（含侧栏展开/收起、窗口缩放），避免拉伸变形和点击偏移
+if(typeof ResizeObserver!=="undefined"){
+  new ResizeObserver(()=>{if(STATE){syncCanvasSize();draw();}}).observe(cv);
+}
 
 /* ---------------- 弹窗 ---------------- */
 function openModal(title,tabs){
@@ -696,7 +953,7 @@ function render(st){
     (st.meta&&st.meta.project?" · "+st.meta.project:"");
   el("legend").innerHTML=[...Object.keys(NAMES).map(k=>
     `<span><span class="dot" style="background:${COLORS[k]}"></span>${NAMES[k]}</span>`),
-    `<span>— 上走线架</span>`,`<span style="color:#c9a227">┈ 地面走线槽</span>`].join("");
+    `<span>— 上走线架</span>`,`<span style="color:#f08c00">━ 专用光纤槽道</span>`,`<span style="color:#c9a227">┈ 地面走线槽</span>`].join("");
   renderSide();fit();draw();
 }
 
@@ -706,6 +963,149 @@ Promise.all([
   fetch("/api/rules").then(r=>r.json()).catch(()=>null)
 ]).then(([st,cat,rules])=>{CATALOG=cat;RULES=rules;render(st);})
  .catch(e=>{el("side").innerHTML=`<pre style="color:#c92a2a;font-size:11px">${e}</pre>`;});
+
+/* ---------------- AI 助手右侧边栏 ---------------- */
+let aiThreadId="rw-"+Date.now().toString(36);
+let aiBusy=false;
+
+function aiEscape(s){
+  return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+function aiRenderMd(text){
+  let h=aiEscape(text);
+  // 行内代码
+  h=h.replace(/`([^`\n]+)`/g,"<code>$1</code>");
+  // 加粗
+  h=h.replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>");
+  // 自动把线号（GL-001 / XH-036 / DY-001 / DYH-001 / TX-001 / JD-001 / PL-001 / W0130）变成可点击定位链接
+  h=h.replace(/\b((?:DYH|DY|XH|TX|GL|JD|PL)-\d{3}|W\d{4})\b/g,(m)=>{
+    if(STATE&&STATE.routes&&STATE.routes.some(r=>r.net===m)){
+      return `<span class="net-ref" title="点击在图中高亮定位 ${m}" onclick="pickNet('${m}',true)">${m}</span>`;
+    }
+    return m;
+  });
+  return h.replace(/\n/g,"<br>");
+}
+
+function aiAppend(role,text,pendingApproval=null){
+  const box=el("aiMsgs");
+  const div=document.createElement("div");
+  div.className="ai-msg "+(role==="user"?"user":(role==="err"?"err":"bot"));
+  div.innerHTML=role==="user"?aiEscape(text).replace(/\n/g,"<br>"):aiRenderMd(text);
+  if(pendingApproval){
+    const card=document.createElement("div");
+    card.className="ai-approve";
+    card.innerHTML=`<div><b>需工程师签认确认</b></div>
+      <div class="abtns">
+        <button class="ok">批准并执行</button>
+        <button class="no">拒绝</button>
+      </div>`;
+    card.querySelector(".ok").onclick=()=>aiSendDecision("approve",card);
+    card.querySelector(".no").onclick=()=>aiSendDecision("reject",card);
+    div.appendChild(card);
+  }
+  box.appendChild(div);
+  box.scrollTop=box.scrollHeight;
+  return div;
+}
+
+function aiInitWelcome(){
+  el("aiMsgs").innerHTML="";
+  aiAppend("bot",
+    "你好！我是 **railwire 工程规范与结果分析助手**。\n"
+    +"• 我内置了本项目的完整架构、实现原理与铁路电务布线规范知识库；\n"
+    +"• 我可以实时读取当前运行工程的 `state.json`，帮你解读布通率、走线架负载、违规证据及单根线缆走向。\n"
+    +"• 提示：回复中出现的线号（如 `GL-001`、`XH-036`）可直接点击在图中高亮定位。"
+  );
+}
+
+function setAiOpen(open){
+  const p=el("aiPanel");
+  p.classList.toggle("open",open);
+  el("btnAi").classList.toggle("on",open);
+  if(open&&!el("aiMsgs").children.length)aiInitWelcome();
+  // 侧栏开关后立即同步画布像素尺寸，避免点击偏移
+  setTimeout(()=>{if(STATE){syncCanvasSize();draw();}},30);
+}
+
+async function aiSend(text){
+  const q=(text!==undefined?text:el("aiInput").value).trim();
+  if(!q||aiBusy)return;
+  el("aiInput").value="";
+  aiAppend("user",q);
+  aiBusy=true;
+  el("aiStatus").textContent="思考与检索中…";
+  el("btnAiSend").disabled=true;
+  const loading=aiAppend("bot","正在检索规范知识库并读取当前工程数据…");
+  try{
+    const resp=await fetch("/api/ai/chat",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        message:q,
+        thread_id:aiThreadId,
+        only_mandatory_ab:el("chkAiStrict").checked
+      })
+    });
+    const j=await resp.json();
+    loading.remove();
+    if(!resp.ok||j.error){
+      aiAppend("err","请求失败："+(j.error||resp.statusText));
+    }else{
+      if(j.thread_id)aiThreadId=j.thread_id;
+      aiAppend("bot",j.reply||"（无回复）",j.pending_approval||null);
+    }
+  }catch(err){
+    loading.remove();
+    aiAppend("err","无法连接后端 AI 接口（/api/ai/chat）："+err);
+  }finally{
+    aiBusy=false;
+    el("aiStatus").textContent="就绪";
+    el("btnAiSend").disabled=false;
+  }
+}
+
+async function aiSendDecision(decision,cardEl){
+  if(aiBusy)return;
+  aiBusy=true;
+  el("aiStatus").textContent=decision==="approve"?"正在执行签认操作…":"正在取消操作…";
+  cardEl.querySelectorAll("button").forEach(b=>b.disabled=true);
+  try{
+    const resp=await fetch("/api/ai/approve",{
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        thread_id:aiThreadId,
+        decision:decision,
+        only_mandatory_ab:el("chkAiStrict").checked
+      })
+    });
+    const j=await resp.json();
+    if(!resp.ok||j.error){
+      aiAppend("err","审批执行失败："+(j.error||resp.statusText));
+    }else{
+      cardEl.innerHTML=`<div>${decision==="approve"?"✔ 已批准执行":"✕ 已拒绝该修改"}</div>`;
+      aiAppend("bot",j.reply||"已完成处理。",j.pending_approval||null);
+    }
+  }catch(err){
+    aiAppend("err","审批接口调用失败："+err);
+  }finally{
+    aiBusy=false;
+    el("aiStatus").textContent="就绪";
+  }
+}
+
+el("btnAi").onclick=()=>setAiOpen(!el("aiPanel").classList.contains("open"));
+el("btnAiClose").onclick=()=>setAiOpen(false);
+el("btnAiReset").onclick=()=>{aiThreadId="rw-"+Date.now().toString(36);aiInitWelcome();};
+el("btnAiSend").onclick=()=>aiSend();
+el("aiInput").addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();aiSend();}
+});
+el("aiChips").querySelectorAll("button").forEach(b=>{
+  b.onclick=()=>aiSend(b.getAttribute("data-q"));
+});
+
 </script>
 </body>
 </html>

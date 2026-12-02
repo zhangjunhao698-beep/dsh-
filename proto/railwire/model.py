@@ -1,16 +1,17 @@
 """领域模型：房间 / 柜体 / 端子板 / 端子 / 走线架 / 线缆网表。
 
 坐标单位 mm，平面 (x, y)，高度 z。
-端子按"板级"建模：每块端子板有版面（2×18、12×18、4 柱），端子编号遵循三段式：
+端子按"板级"建模：每块端子板有版面（2×18、12×18、4 柱），端子编号遵循定长三段式：
   侧面端子：  {柜}-{板号}{列号:02d}-{行号:02d}   例 C-12-104-12（板1 列04 行12）
-  零层端子：  {柜}-{板号}-{序号}                例 C-12-D1-5
-  电源端子板：{柜}-{板号}-{柱号}                例 C-18-D1-1
-界面与出图用"柜内键"（104-12 / D1-5）显示，避免重复柜名。
+  零层端子：  {柜}-{板号}-{序号:02d}            例 C-12-D1-05
+  电源端子板：{柜}-{板号}-{柱号:02d}            例 C-18-P1-01
+界面与出图用"柜内键"（104-12 / D1-05 / P1-01）显示，避免重复柜名。
 """
 from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,8 @@ Point = tuple[float, float]
 # 隔墙所在的 x 坐标（房间按 x 划分）；跨墙必须走预留孔洞
 WALLS = [3000.0, 8500.0]
 
-CLS_NAME = {"power": "电源", "signal": "信号", "comm": "通信", "ground": "接地"}
+CLS_NAME = {"power": "电源", "signal": "信号", "comm": "通信", "fiber": "光缆", "ground": "接地"}
+_DP_TERM_RE = re.compile(r"^([DP]\d+)-(\d+)$")
 
 
 # ---------------------------------------------------------------- 几何工具
@@ -88,15 +90,15 @@ def wall_crossing(a: Point, b: Point) -> tuple[bool, float, float]:
 
 @dataclass
 class Terminal:
-    id: str            # 完整编号，如 C-12-104-12
-    key: str           # 柜内键，如 104-12（Excel/图面填这个）
+    id: str            # 完整编号，如 C-12-104-12 / C-12-D1-05
+    key: str           # 柜内键，如 104-12 / D1-05（Excel/图面填这个）
     cabinet: str
-    board: str         # 板号，如 D1 / 1
+    board: str         # 板号，如 D1 / 1 / P1
     kind: str          # zero | side | power
     col: int           # 列号（零层 2×18：1/2；侧面 1..12）
     row: int           # 行号（1..18）
     seq: int           # 板上序号（0 起），用于版面定位
-    label: str         # 图面短标签，如 04-12 / D1-5
+    label: str         # 图面短标签，如 04-12 / D1-05
 
     @property
     def is_drain(self) -> bool:
@@ -133,7 +135,7 @@ def build_boards(cab_id: str, name: str, spec: dict) -> dict[str, TerminalBoard]
     """按柜型生成端子板。spec 来自 layout.json 的 type_defaults。"""
     boards: dict[str, TerminalBoard] = {}
 
-    # 零层端子板：默认 D1，2×18 版面（左奇右偶），序号 1..36
+    # 零层端子板：默认 D1，2×18 版面（左奇右偶），序号 D1-01..D1-36
     n_zero = int(spec.get("zero_boards", 1))
     for b in range(1, n_zero + 1):
         bid = f"D{b}"
@@ -143,9 +145,10 @@ def build_boards(cab_id: str, name: str, spec: dict) -> dict[str, TerminalBoard]
         for r in range(1, 19):
             for c in range(1, 3):
                 seq += 1
-                t = Terminal(id=f"{cab_id}-{bid}-{seq}", key=f"{bid}-{seq}", cabinet=cab_id,
+                key = f"{bid}-{_fmt(seq)}"
+                t = Terminal(id=f"{cab_id}-{key}", key=key, cabinet=cab_id,
                              board=bid, kind="zero", col=c, row=r, seq=seq - 1,
-                             label=f"{bid}-{seq}")
+                             label=key)
                 board.terminals[t.key] = t
         boards[bid] = board
 
@@ -165,13 +168,14 @@ def build_boards(cab_id: str, name: str, spec: dict) -> dict[str, TerminalBoard]
                 board.terminals[t.key] = t
         boards[bid] = board
 
-    # 电源端子板（电源屏/组合柜用）：4 柱
+    # 电源端子板（电源屏/组合柜用）：4 柱，编号 P1-01..P1-04
     for bid in spec.get("power_boards", []):
         board = TerminalBoard(id=bid, kind="power", layout="4", rows=4, cols=1,
                               cabinet=cab_id, purpose="电源引入")
         for r in range(1, 5):
-            t = Terminal(id=f"{cab_id}-{bid}-{r}", key=f"{bid}-{r}", cabinet=cab_id,
-                         board=bid, kind="power", col=1, row=r, seq=r - 1, label=f"{bid}-{r}")
+            key = f"{bid}-{_fmt(r)}"
+            t = Terminal(id=f"{cab_id}-{key}", key=key, cabinet=cab_id,
+                         board=bid, kind="power", col=1, row=r, seq=r - 1, label=key)
             board.terminals[t.key] = t
         boards[bid] = board
     return boards
@@ -213,7 +217,6 @@ class Cabinet:
     boards: dict[str, TerminalBoard] = field(default_factory=dict)
     terminals: dict[str, Terminal] = field(default_factory=dict)
 
-    # --- 几何
     @property
     def cx(self) -> float:
         return self.x + self.w / 2
@@ -242,20 +245,24 @@ class Cabinet:
                 (self.x + self.w, self.y + self.d), (self.x, self.y + self.d)]
 
     def terminal(self, ref: str) -> Terminal | None:
-        """按柜内键或完整编号查端子，兼容旧写法（Z5 / A01）。"""
+        """按柜内键或完整编号查端子，兼容补零写法（D1-05 / P1-01）与旧写法（D1-5 / Z5 / A01）。"""
         ref = str(ref).strip()
         if not ref:
             return None
         k = ref.upper().replace(" ", "")
-        if k in self.terminals:            # 直接命中柜内键，如 104-12 / D1-5
+        if k in self.terminals:
             return self.terminals[k]
-        if k.startswith(self.id.upper() + "-"):   # 完整编号
-            k2 = k[len(self.id) + 1:]
-            if k2 in self.terminals:
-                return self.terminals[k2]
-        # 旧写法：Z5 = 零层 D1 第 5 号；A01 = 侧面板1 列1 行1
+        if k.startswith(self.id.upper() + "-"):
+            k = k[len(self.id) + 1:]
+            if k in self.terminals:
+                return self.terminals[k]
+        m = _DP_TERM_RE.match(k)
+        if m:
+            padded = f"{m.group(1)}-{_fmt(int(m.group(2)))}"
+            if padded in self.terminals:
+                return self.terminals[padded]
         if k.startswith("Z") and k[1:].isdigit():
-            return self.terminals.get(f"D1-{int(k[1:])}")
+            return self.terminals.get(f"D1-{_fmt(int(k[1:]))}")
         if len(k) >= 3 and k[0].isalpha() and k[1:].isdigit():
             col = ord(k[0]) - ord("A") + 1
             row = int(k[1:])
@@ -274,7 +281,7 @@ class Tray:
     allowed: list[str]
     fill_limit: float
     points: list[Point]
-    route_type: str = "overhead"
+    route_type: str = "overhead"   # overhead | floor | wall | fiber_duct
 
     @property
     def inner_area(self) -> float:
@@ -311,6 +318,9 @@ class Net:
 
     @property
     def cable_od(self) -> float:
+        if self.cls == "fiber":
+            # 室内尾纤/多芯光缆外径估算（mm）：2 芯约 3.0mm，4 芯约 4.5mm，12 芯约 6.8mm
+            return round(max(3.0, 2.0 + 1.35 * math.sqrt(max(1, self.cores))), 2)
         d1 = math.sqrt(4 * self.core_mm2 / math.pi) * 1.9
         d = d1 * math.sqrt(max(1, self.cores)) * 1.15
         if self.shielded:
@@ -318,16 +328,25 @@ class Net:
         return round(d, 2)
 
     @property
+    def min_bend_radius(self) -> float:
+        """最小允许弯曲半径（mm）：光缆按动态 20×OD 且不小于 60mm，铜缆按 10×OD。"""
+        if self.cls == "fiber":
+            return round(max(60.0, 20.0 * self.cable_od), 1)
+        return round(10.0 * self.cable_od, 1)
+
+    @property
     def cable_area(self) -> float:
         return math.pi * (self.cable_od / 2) ** 2 * 1.25
 
     @property
     def color_hint(self) -> str:
-        """分色惯例：联锁蓝、监测/CTC 黄、零层大电源红蓝、其他绿（材料5）。"""
+        """分色惯例：联锁蓝、监测/CTC 黄、零层大电源红蓝、光缆黄/橙、其他绿。"""
         if self.cls == "power":
             return "红/蓝（正/负）"
         if self.cls == "ground":
             return "黄绿"
+        if self.cls == "fiber":
+            return "黄（单模）/橙（多模）"
         if self.cls == "comm":
             return "黄"
         return "蓝" if "联锁" in self.note else "绿"

@@ -24,3 +24,10 @@ desktop.ini
 ~$*
 *.tmp
 *.bak
+
+#工作总结
+*.docx
+#密钥
+.env
+*.key
+config/secrets.json

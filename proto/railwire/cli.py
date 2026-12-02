@@ -81,7 +81,8 @@ def build(layout: str | Path, nets_source: str, rules_path: str | Path,
     files["board_xlsx"] = write_xlsx_boards(project, routes, out / "端子板配线表.xlsx")
     files["bom_xlsx"] = write_xlsx_bom(project, routes, out / "线材清册.xlsx")
     files["violation_xlsx"] = write_xlsx_violations(violations, out / "校验报告.xlsx")
-    files["dxf"] = write_dxf_overlay(project, routes, None, out / "布线叠加图.dxf")
+    src_dxf = Path(layout) if Path(layout).suffix.lower() == ".dxf" else None
+    files["dxf"] = write_dxf_overlay(project, routes, src_dxf, out / "布线叠加图.dxf")
     if png:
         try:
             files["png"] = write_png(project, routes, out / "布线预览.png")
