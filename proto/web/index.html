@@ -146,6 +146,10 @@
     border-radius:6px;outline:none;min-height:36px;max-height:110px;line-height:1.45}
   .ai-input textarea:focus{border-color:#1971c2;box-shadow:0 0 0 2px rgba(25,113,194,.12)}
   .ai-input button{height:36px;padding:0 12px}
+
+  .ai-status-line{font-size:11px;color:#1971c2;background:#e7f5ff;border-radius:4px;
+    padding:3px 7px;margin-bottom:6px;display:inline-flex;align-items:center;gap:5px}
+  .ai-status-line.done{display:none}
 </style>
 </head>
 <body>
@@ -162,6 +166,7 @@
   <button id="btnTerms">端子与编号</button>
   <button id="btnNames">设备命名</button>
   <button onclick="location.href='/report'">校验报告</button>
+  <button id="btnUpload">上传输入</button>
   <button id="btnAi">AI 助手</button>
   <button class="primary" id="btnRun">重新计算</button>
 </header>
@@ -922,7 +927,72 @@ function namesHtml(){
     <p style="font-size:11.5px;color:#868e96">型号参数在 <code>data/device_models.json</code>；真实项目按院里图块库/厂家样本补全即可，界面里选中柜体后可切型号。</p>`;
 }
 
-el("btnRules").onclick=()=>openModal("规则库",[{name:"规则清单",html:rulesHtml()}]);
+
+async function openRulesModal(){
+  try{RULES=await fetch("/api/rules").then(r=>r.json());}catch(_){}
+  let auditHtml='<p style="color:#868e96">暂无规则变更签认记录。</p>';
+  try{
+    const a=await fetch("/api/audit/rules").then(r=>r.json());
+    if(a&&a.items&&a.items.length){
+      auditHtml=`<p>记录通过 AI 签认审批修改 <code>rules.json</code> 的完整留痕（只增不改，存储于 <code>out/rule_audit.jsonl</code>）：</p>
+        <table><thead><tr><th>时间</th><th>规则</th><th>变更</th><th>签认人</th><th>理由</th></tr></thead><tbody>`
+        +a.items.map(it=>`<tr><td style="white-space:nowrap">${aiEscape(it.timestamp)}</td>
+          <td><code>${aiEscape(it.rule_id)}</code> ${aiEscape(it.rule_title||"")}</td>
+          <td>${it.old_enabled?"开启":"关闭"} → <b>${it.new_enabled?"开启":"关闭"}</b></td>
+          <td>${aiEscape(it.operator||"设计工程师")}</td>
+          <td>${aiEscape(it.reason||"")}</td></tr>`).join("")
+        +`</tbody></table>`;
+    }
+  }catch(_){}
+  openModal("规则库与签认审计",[{name:"规则清单",html:rulesHtml()},{name:"变更审计",html:auditHtml}]);
+}
+el("btnRules").onclick=()=>openRulesModal();
+
+function openUploadModal(){
+  const upHtml=`<p>上传新的机房布置图或配线表后，系统将自动校验格式并重新计算布线结果；解析失败会自动回滚到当前有效输入。</p>
+    <div style="display:flex;flex-direction:column;gap:12px;max-width:480px;margin-top:10px">
+      <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">1. 选择输入类型</label>
+        <select id="upKind" style="width:100%;padding:6px 8px;border:1px solid #ced4da;border-radius:6px;font-size:12px">
+          <option value="nets">线缆配线网表（.xlsx / 电路图 .dxf）</option>
+          <option value="layout">机房平面布置（layout.json / 语义平面图 .dxf）</option>
+        </select></div>
+      <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">2. 选择本地文件（最大 20MB）</label>
+        <input id="upFile" type="file" accept=".xlsx,.dxf,.json" style="font-size:12px" /></div>
+      <div style="display:flex;align-items:center;gap:10px">
+        <button class="primary" id="btnDoUpload" onclick="doUploadFile()">上传并重新计算</button>
+        <span id="upMsg" style="font-size:12px;color:#495057"></span>
+      </div>
+    </div>`;
+  openModal("上传工程输入文件",[{name:"动态上传",html:upHtml}]);
+}
+async function doUploadFile(){
+  const f=el("upFile")&&el("upFile").files&&el("upFile").files[0];
+  const msg=el("upMsg"),btn=el("btnDoUpload");
+  if(!f){msg.textContent="请先选择文件";return;}
+  btn.disabled=true;msg.textContent="正在上传并计算…";
+  try{
+    const fd=new FormData();
+    fd.append("kind",el("upKind").value);
+    fd.append("file",f);
+    const resp=await fetch("/api/upload",{method:"POST",body:fd});
+    const j=await resp.json();
+    if(!resp.ok||j.error||j.detail){
+      msg.style.color="#c92a2a";
+      msg.textContent="失败："+(j.detail||j.error||resp.statusText);
+    }else{
+      render(j);
+      closeModal();
+      const t=el("toast");t.textContent="上传成功并已完成重算";t.classList.add("show");
+      setTimeout(()=>t.classList.remove("show"),1500);
+    }
+  }catch(err){
+    msg.style.color="#c92a2a";msg.textContent="网络异常："+err;
+  }finally{
+    btn.disabled=false;
+  }
+}
+el("btnUpload").onclick=()=>openUploadModal();
+
 el("btnTerms").onclick=()=>openModal("端子与编号方法",[{name:"端子编号",html:termsHtml()}]);
 el("btnNames").onclick=()=>openModal("设备命名与型号",[{name:"命名规则",html:namesHtml()}]);
 el("modal").addEventListener("click",e=>{if(e.target.id==="modal")closeModal();});
@@ -1036,9 +1106,24 @@ async function aiSend(text){
   aiBusy=true;
   el("aiStatus").textContent="思考与检索中…";
   el("btnAiSend").disabled=true;
-  const loading=aiAppend("bot","正在检索规范知识库并读取当前工程数据…");
+
+  const box=el("aiMsgs");
+  const botDiv=document.createElement("div");
+  botDiv.className="ai-msg bot";
+  const statusEl=document.createElement("div");
+  statusEl.className="ai-status-line";
+  statusEl.textContent="正在连接 AI 工程助手…";
+  const bodyEl=document.createElement("div");
+  botDiv.appendChild(statusEl);
+  botDiv.appendChild(bodyEl);
+  box.appendChild(botDiv);
+  box.scrollTop=box.scrollHeight;
+
+  let accText="";
+  let gotApproval=false;
+
   try{
-    const resp=await fetch("/api/ai/chat",{
+    const resp=await fetch("/api/ai/chat/stream",{
       method:"POST",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({
@@ -1047,17 +1132,99 @@ async function aiSend(text){
         only_mandatory_ab:el("chkAiStrict").checked
       })
     });
-    const j=await resp.json();
-    loading.remove();
-    if(!resp.ok||j.error){
-      aiAppend("err","请求失败："+(j.error||resp.statusText));
-    }else{
-      if(j.thread_id)aiThreadId=j.thread_id;
-      aiAppend("bot",j.reply||"（无回复）",j.pending_approval||null);
+
+    // 若后端未升级流式接口（404），自动降级到同步 /api/ai/chat
+    if(resp.status===404){
+      botDiv.remove();
+      const fb=await fetch("/api/ai/chat",{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({message:q,thread_id:aiThreadId,only_mandatory_ab:el("chkAiStrict").checked})
+      });
+      const j=await fb.json();
+      if(!fb.ok||j.error)aiAppend("err","请求失败："+(j.error||fb.statusText));
+      else{if(j.thread_id)aiThreadId=j.thread_id;aiAppend("bot",j.reply||"（无回复）",j.pending_approval||null);}
+      return;
+    }
+
+    if(!resp.ok||!resp.body){
+      let errMsg=resp.statusText;
+      try{const j=await resp.json();errMsg=j.error||j.detail||errMsg;}catch(_){}
+      botDiv.className="ai-msg err";
+      statusEl.remove();
+      bodyEl.textContent="请求失败："+errMsg;
+      return;
+    }
+
+    const reader=resp.body.getReader();
+    const decoder=new TextDecoder("utf-8");
+    let buf="";
+
+    const handleFrame=(frame)=>{
+      let evName="message",dataLines=[];
+      for(const line of frame.split(/\r?\n/)){
+        if(!line||line.startsWith(":"))continue;
+        if(line.startsWith("event:"))evName=line.slice(6).trim();
+        else if(line.startsWith("data:"))dataLines.push(line.slice(5).trim());
+      }
+      if(!dataLines.length)return;
+      let data={};
+      try{data=JSON.parse(dataLines.join("\n"));}catch(_){return;}
+
+      if(evName==="status"){
+        const m=data.message||"处理中…";
+        statusEl.textContent=m;
+        el("aiStatus").textContent=m;
+      }else if(evName==="token"){
+        accText+=(data.text||"");
+        bodyEl.innerHTML=aiRenderMd(accText);
+        box.scrollTop=box.scrollHeight;
+      }else if(evName==="approval"){
+        gotApproval=true;
+        if(data.thread_id)aiThreadId=data.thread_id;
+        statusEl.classList.add("done");
+        if(data.reply){
+          accText=accText?(accText+"\n\n"+data.reply):data.reply;
+          bodyEl.innerHTML=aiRenderMd(accText);
+        }
+        const card=document.createElement("div");
+        card.className="ai-approve";
+        card.innerHTML=`<div><b>需工程师签认确认</b></div>
+          <div class="abtns">
+            <button class="ok">批准并执行</button>
+            <button class="no">拒绝</button>
+          </div>`;
+        card.querySelector(".ok").onclick=()=>aiSendDecision("approve",card);
+        card.querySelector(".no").onclick=()=>aiSendDecision("reject",card);
+        botDiv.appendChild(card);
+        box.scrollTop=box.scrollHeight;
+      }else if(evName==="error"){
+        statusEl.remove();
+        botDiv.className="ai-msg err";
+        bodyEl.textContent="执行失败："+(data.error||"未知错误");
+      }else if(evName==="done"){
+        if(data.thread_id)aiThreadId=data.thread_id;
+        statusEl.classList.add("done");
+      }
+    };
+
+    while(true){
+      const {value,done}=await reader.read();
+      if(done)break;
+      buf+=decoder.decode(value,{stream:true});
+      const parts=buf.split(/\r?\n\r?\n/);
+      buf=parts.pop()||"";
+      for(const p of parts)handleFrame(p);
+    }
+    if(buf.trim())handleFrame(buf);
+    statusEl.classList.add("done");
+    if(!accText&&!gotApproval&&!botDiv.classList.contains("err")){
+      bodyEl.textContent="（无文本返回）";
     }
   }catch(err){
-    loading.remove();
-    aiAppend("err","无法连接后端 AI 接口（/api/ai/chat）："+err);
+    statusEl.remove();
+    botDiv.className="ai-msg err";
+    bodyEl.textContent="无法连接后端 AI 接口："+err;
   }finally{
     aiBusy=false;
     el("aiStatus").textContent="就绪";
@@ -1068,7 +1235,7 @@ async function aiSend(text){
 async function aiSendDecision(decision,cardEl){
   if(aiBusy)return;
   aiBusy=true;
-  el("aiStatus").textContent=decision==="approve"?"正在执行签认操作…":"正在取消操作…";
+  el("aiStatus").textContent=decision==="approve"?"正在执行签认并重算…":"正在取消操作…";
   cardEl.querySelectorAll("button").forEach(b=>b.disabled=true);
   try{
     const resp=await fetch("/api/ai/approve",{
@@ -1077,15 +1244,24 @@ async function aiSendDecision(decision,cardEl){
       body:JSON.stringify({
         thread_id:aiThreadId,
         decision:decision,
-        only_mandatory_ab:el("chkAiStrict").checked
+        only_mandatory_ab:el("chkAiStrict").checked,
+        auto_rebuild:true
       })
     });
     const j=await resp.json();
-    if(!resp.ok||j.error){
-      aiAppend("err","审批执行失败："+(j.error||resp.statusText));
+    if(!resp.ok||j.error||j.detail){
+      aiAppend("err","审批执行失败："+(j.error||j.detail||resp.statusText));
     }else{
       cardEl.innerHTML=`<div>${decision==="approve"?"✔ 已批准执行":"✕ 已拒绝该修改"}</div>`;
-      aiAppend("bot",j.reply||"已完成处理。",j.pending_approval||null);
+      let replyText=j.reply||"已完成处理。";
+      if(j.rebuilt&&j.state){
+        replyText+="\n\n已自动触发重新计算并刷新当前 2D/3D 视图与校验告警。";
+        render(j.state);
+        fetch("/api/rules").then(r=>r.json()).then(r=>{RULES=r;}).catch(()=>{});
+        const t=el("toast");t.textContent="规则变更已生效并完成重算";t.classList.add("show");
+        setTimeout(()=>t.classList.remove("show"),1600);
+      }
+      aiAppend("bot",replyText,j.pending_approval||null);
     }
   }catch(err){
     aiAppend("err","审批接口调用失败："+err);
