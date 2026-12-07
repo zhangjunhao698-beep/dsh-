@@ -31,3 +31,23 @@ desktop.ini
 .env
 *.key
 config/secrets.json
+
+# --- 忽略运行时生成的临时文件和缓存 ---
+# 忽略 Python 编译文件
+__pycache__/
+*.py[cod]
+
+# 忽略日志
+*.log
+logs/
+
+# 忽略数据库和状态文件
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# 忽略 AI 向量库和缓存目录
+.cache/
+*.faiss
+*.pkl
+kb_md5.txt
