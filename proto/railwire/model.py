@@ -6,6 +6,10 @@
   零层端子：  {柜}-{板号}-{序号:02d}            例 C-12-D1-05
   电源端子板：{柜}-{板号}-{柱号:02d}            例 C-18-P1-01
 界面与出图用"柜内键"（104-12 / D1-05 / P1-01）显示，避免重复柜名。
+
+线缆在 5 大主类（power/signal/comm/fiber/ground）基础上，通过可选字段 sub_cls 等
+支持二级专业细分（ZPW-2000 发送/接收、室外脏线/室内净线、道岔380V/点灯220V、
+交直流电源分离、防雷地 FLE/保护地 DLE、应答器尾缆、同轴射频及主备冗余双系）。
 """
 from __future__ import annotations
 
@@ -22,7 +26,34 @@ Point = tuple[float, float]
 WALLS = [3000.0, 8500.0]
 
 CLS_NAME = {"power": "电源", "signal": "信号", "comm": "通信", "fiber": "光缆", "ground": "接地"}
+
+# 二级线缆子类名称映射（向下兼容：未填写 sub_cls 时保持为空字符串 ""）
+SUB_CLS_NAME = {
+    # signal 子类
+    "zpw_tx": "ZPW-2000 发送线(FS)",
+    "zpw_rx": "ZPW-2000 接收线(JS)",
+    "outdoor_dirty": "室外未防雷引入线(脏线)",
+    "indoor_clean": "室内已防雷配线(净线)",
+    "switch_power": "道岔动作强电线(380V/220V)",
+    "lamp_220v": "信号机点灯线(AC220V)",
+    # power 子类
+    "power_ac": "交流大功率电源(380V/220V)",
+    "power_dc": "直流控制电源(24V环连)",
+    # ground 子类
+    "ground_protect": "等电位保护地(DLE)",
+    "ground_shield": "电缆屏蔽排流地(DLE)",
+    "ground_lightning": "防雷泄流地(FLE)",
+    # comm / fiber 子类
+    "balise_tail": "室内应答器尾缆(LEU)",
+    "csm_monitor": "微机监测采集线(CSM)",
+    "coax_rf": "射频/同轴/视频电缆",
+}
+
+# 在电磁兼容（EMC）混槽判定中等效视为强电干扰源的信号子类
+EMC_POWER_SUB_CLASSES = frozenset({"switch_power", "lamp_220v"})
+
 _DP_TERM_RE = re.compile(r"^([DP]\d+)-(\d+)$")
+_ZPW_FREQ_RE = re.compile(r"(1700|2000|2300|2600)")
 
 
 # ---------------------------------------------------------------- 几何工具
@@ -104,6 +135,11 @@ class Terminal:
     def is_drain(self) -> bool:
         """排流线专用端子：18 柱端子板的 17、18 号。"""
         return self.kind == "zero" and self.seq in (16, 17)
+
+    @property
+    def zero_index(self) -> int | None:
+        """零层端子 1-based 序号（1..36），非零层返回 None。"""
+        return (self.seq + 1) if self.kind == "zero" else None
 
 
 @dataclass
@@ -315,6 +351,80 @@ class Net:
     spare_ratio: float = 0.1
     note: str = ""
     kind: str = "normal"   # normal | ring（电源环连）| drain（排流线）
+    # ---- 二级子类与专项电磁/安全属性（全部带默认值，100% 向下兼容旧配线表）----
+    sub_cls: str = ""            # 见 SUB_CLS_NAME，如 zpw_tx / zpw_rx / outdoor_dirty / switch_power 等
+    carrier_freq: str = ""       # ZPW-2000 基准载频，如 "1700" / "2000" / "2300" / "2600"
+    cable_group: str = ""        # 多芯电缆/四线组归属编号（如 "CAB-ZPW-01"），用于 R18 同缆防串音校验
+    inner_shielded: bool = False  # 是否采用内屏蔽数字信号电缆（如 SPTYWPL23）
+    redundancy_group: str = ""   # 主备冗余组编号（如 "TCC-AB-01"），用于 R20 共路径风险校验
+
+    @property
+    def effective_sub_cls(self) -> str:
+        """返回生效的二级子类：优先使用显式填写的 sub_cls，否则按 cls/kind/note 做安全推断。"""
+        if self.sub_cls:
+            return self.sub_cls.strip().lower()
+        note = self.note or ""
+        nu = note.upper()
+
+        if self.cls == "ground":
+            if self.kind == "drain" or "排流" in note or "屏蔽" in note:
+                return "ground_shield"
+            if "防雷" in note or "FLE" in nu:
+                return "ground_lightning"
+            return "ground_protect"
+
+        if self.cls == "power":
+            if self.kind == "ring" or "24V" in nu or "DC" in nu or "直流" in note or "KZ" in nu or "KF" in nu:
+                return "power_dc"
+            if "380V" in nu or "220V" in nu or "AC" in nu or "交流" in note or "外电网" in note or "UPS" in nu:
+                return "power_ac"
+            return ""
+
+        if self.cls == "signal":
+            if any(k in note for k in ("室外引入", "未防雷", "脏线", "室外电缆")):
+                return "outdoor_dirty"
+            if any(k in note for k in ("室内净线", "已防雷")):
+                return "indoor_clean"
+            if ("ZPW" in nu or "移频" in note or "轨道" in note) and ("发送" in note or "FS" in nu):
+                return "zpw_tx"
+            if ("ZPW" in nu or "移频" in note or "轨道" in note) and ("接收" in note or "JS" in nu):
+                return "zpw_rx"
+            if any(k in note for k in ("道岔动作", "道岔启动", "五线制", "四线制动作")):
+                return "switch_power"
+            if any(k in note for k in ("点灯", "XJZ220", "XJF220")):
+                return "lamp_220v"
+            return ""
+
+        if self.cls in ("comm", "fiber"):
+            if "应答器" in note or "LEU" in nu:
+                return "balise_tail"
+            if "监测" in note or "CSM" in nu:
+                return "csm_monitor"
+            if any(k in note for k in ("同轴", "射频", "视频")) or "RF" in nu:
+                return "coax_rf"
+        return ""
+
+    @property
+    def effective_carrier_freq(self) -> str:
+        """提取 ZPW-2000 基准载频（优先显式 carrier_freq，否则从 note 中提取 1700/2000/2300/2600）。"""
+        if self.carrier_freq:
+            m = _ZPW_FREQ_RE.search(str(self.carrier_freq))
+            return m.group(1) if m else str(self.carrier_freq).strip()
+        m = _ZPW_FREQ_RE.search(self.note or "")
+        return m.group(1) if m else ""
+
+    @property
+    def is_inner_shielded(self) -> bool:
+        """判断是否采用内屏蔽数字信号电缆（如 SPTYWPL23 / PTYAH23）。"""
+        if self.inner_shielded:
+            return True
+        nu = (self.note or "").upper()
+        return ("内屏蔽" in (self.note or "")) or ("SPTYWPL" in nu) or ("PTYAH" in nu)
+
+    @property
+    def is_emc_power(self) -> bool:
+        """在电磁兼容（R01 混槽）判定中是否等效强电干扰源。"""
+        return self.cls == "power" or self.effective_sub_cls in EMC_POWER_SUB_CLASSES
 
     @property
     def cable_od(self) -> float:
@@ -323,15 +433,17 @@ class Net:
             return round(max(3.0, 2.0 + 1.35 * math.sqrt(max(1, self.cores))), 2)
         d1 = math.sqrt(4 * self.core_mm2 / math.pi) * 1.9
         d = d1 * math.sqrt(max(1, self.cores)) * 1.15
-        if self.shielded:
+        if self.shielded or self.is_inner_shielded:
             d += 2.0
         return round(d, 2)
 
     @property
     def min_bend_radius(self) -> float:
-        """最小允许弯曲半径（mm）：光缆按动态 20×OD 且不小于 60mm，铜缆按 10×OD。"""
+        """最小允许弯曲半径（mm）：光缆按动态 20×OD 且不小于 60mm，同轴/射频按 15×OD，普通铜缆按 10×OD。"""
         if self.cls == "fiber":
             return round(max(60.0, 20.0 * self.cable_od), 1)
+        if self.effective_sub_cls == "coax_rf":
+            return round(15.0 * self.cable_od, 1)
         return round(10.0 * self.cable_od, 1)
 
     @property
@@ -341,14 +453,17 @@ class Net:
     @property
     def color_hint(self) -> str:
         """分色惯例：联锁蓝、监测/CTC 黄、零层大电源红蓝、光缆黄/橙、其他绿。"""
+        sub = self.effective_sub_cls
         if self.cls == "power":
-            return "红/蓝（正/负）"
+            return "红/蓝（交流/直流分束）" if sub in ("power_ac", "power_dc") else "红/蓝（正/负）"
         if self.cls == "ground":
-            return "黄绿"
+            return "黄绿（FLE防雷地独立）" if sub == "ground_lightning" else "黄绿"
         if self.cls == "fiber":
             return "黄（单模）/橙（多模）"
-        if self.cls == "comm":
+        if self.cls == "comm" or sub == "csm_monitor":
             return "黄"
+        if sub in ("zpw_tx", "zpw_rx"):
+            return "蓝/紫（ZPW发收分束）"
         return "蓝" if "联锁" in self.note else "绿"
 
 

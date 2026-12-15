@@ -168,6 +168,38 @@
         "require_fiber_duct": true
       },
       "enabled": true
+    },
+    {
+      "id": "R18",
+      "title": "ZPW-2000 移频线缆防串音与分束校验",
+      "clause": "TB/T 3206 §7.6 / Q/CR 9521-2018 §4.5.1",
+      "severity": "hard",
+      "params": {
+        "check_tray_bundle": true,
+        "check_qzh_parity": true
+      },
+      "enabled": true
+    },
+    {
+      "id": "R19",
+      "title": "室外未防雷脏线与室内净线隔离校验",
+      "clause": "Q/CR 9521-2018 §4.1.1 / TB 10007",
+      "severity": "hard",
+      "params": {
+        "lightning_cabinet_keywords": ["防雷", "分线", "成端", "综合柜"]
+      },
+      "enabled": true
+    },
+    {
+      "id": "R20",
+      "title": "主备冗余双系物理分离与特种弱电校验",
+      "clause": "Q/CR 9521-2018 §4.1.1 / 行业惯例（拟定）",
+      "severity": "soft",
+      "params": {
+        "max_overlap_ratio": 0.5,
+        "coax_radius_od_factor": 15.0
+      },
+      "enabled": true
     }
   ]
 }
