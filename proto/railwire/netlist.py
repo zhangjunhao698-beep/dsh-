@@ -4,13 +4,16 @@
   侧面端子  {板号}{列:02d}-{行:02d}   例 104-12（1 板 04 列 12 行）、201-03
   零层端子  D{板号}-{序号:02d}        例 D1-05、D1-17（17/18 为排流线专用）
   电源端子  P{板号}-{柱号:02d}        例 P1-01
-也兼容完整编号（C-12-104-12）、未补零写法（D1-5）与旧写法（Z5 / A01）。
+也兼容完整编号（ZHG-01-104-12）、未补零写法（D1-5）与旧写法（Z5 / A01）。
 
 线缆语义编号规则：
   DY-001  电源线      DYH-001 电源环连
   XH-001  信号线      TX-001  通信线
   GL-001  光缆/尾纤
   JD-001  保护接地    PL-001  屏蔽层排流线
+
+支持 R18-R20 线缆二级子类扩展列（可选，向下兼容旧表）：
+  子类(sub_cls) / 载频(carrier_freq) / 电缆号(cable_group) / 内屏蔽(inner_shielded) / 冗余组(redundancy_group)
 """
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .model import CLS_NAME, Net, Project, Terminal
+from .model import CLS_NAME, SUB_CLS_NAME, Net, Project, Terminal
 
 CLS_MAP = {
     "电源": "power", "power": "power", "220v": "power", "24v": "power", "110v": "power", "kf": "power",
@@ -28,6 +31,30 @@ CLS_MAP = {
     "信号": "signal", "signal": "signal", "控制": "signal", "联锁": "signal",
     "通信": "comm", "comm": "comm", "网络": "comm", "rs485": "comm", "监测": "comm", "ctc": "comm",
     "接地": "ground", "ground": "ground", "pe": "ground", "排流": "ground",
+}
+
+# 二级子类中英文别名映射（兼容直接填英文代码或中文业务简称）
+SUB_CLS_MAP = {
+    # ZPW-2000 移频
+    "zpw_tx": "zpw_tx", "zpw发送": "zpw_tx", "zpw-2000发送": "zpw_tx", "移频发送": "zpw_tx", "发送": "zpw_tx", "fs": "zpw_tx",
+    "zpw_rx": "zpw_rx", "zpw接收": "zpw_rx", "zpw-2000接收": "zpw_rx", "移频接收": "zpw_rx", "接收": "zpw_rx", "js": "zpw_rx",
+    # 室外脏线 / 室内净线
+    "outdoor_dirty": "outdoor_dirty", "室外脏线": "outdoor_dirty", "脏线": "outdoor_dirty", "未防雷": "outdoor_dirty", "室外引入": "outdoor_dirty",
+    "indoor_clean": "indoor_clean", "室内净线": "indoor_clean", "净线": "indoor_clean", "已防雷": "indoor_clean",
+    # 功率信号（等效强电）
+    "switch_power": "switch_power", "道岔动作": "switch_power", "道岔强电": "switch_power", "道岔启动": "switch_power",
+    "lamp_220v": "lamp_220v", "信号机点灯": "lamp_220v", "点灯": "lamp_220v", "点灯线": "lamp_220v",
+    # 交直流电源
+    "power_ac": "power_ac", "交流电源": "power_ac", "交流引入": "power_ac", "ac": "power_ac",
+    "power_dc": "power_dc", "直流电源": "power_dc", "直流环连": "power_dc", "dc": "power_dc", "24v直流": "power_dc",
+    # 接地细分
+    "ground_protect": "ground_protect", "保护地": "ground_protect", "等电位地": "ground_protect", "保护接地": "ground_protect",
+    "ground_shield": "ground_shield", "屏蔽地": "ground_shield", "排流地": "ground_shield", "屏蔽排流": "ground_shield",
+    "ground_lightning": "ground_lightning", "防雷地": "ground_lightning", "防雷泄流地": "ground_lightning", "fle": "ground_lightning",
+    # 特种弱电
+    "balise_tail": "balise_tail", "应答器尾缆": "balise_tail", "应答器": "balise_tail", "leu": "balise_tail",
+    "csm_monitor": "csm_monitor", "微机监测": "csm_monitor", "监测线": "csm_monitor", "csm": "csm_monitor",
+    "coax_rf": "coax_rf", "同轴": "coax_rf", "射频": "coax_rf", "视频": "coax_rf", "rf": "coax_rf",
 }
 
 COL_ALIASES = {
@@ -42,6 +69,12 @@ COL_ALIASES = {
     "shield": ["屏蔽", "shield", "屏蔽层"],
     "note": ["备注", "说明", "note"],
     "kind": ["用途", "类别", "kind"],
+    # ---- R18-R20 线缆子类扩展列（可选）----
+    "sub_cls": ["子类", "线缆子类", "细分类型", "细分", "sub_cls", "subclass"],
+    "carrier_freq": ["载频", "基准载频", "频率", "carrier_freq", "freq"],
+    "cable_group": ["电缆号", "归属电缆", "缆组", "四线组", "cable_group"],
+    "inner_shielded": ["内屏蔽", "内屏蔽电缆", "inner_shielded"],
+    "redundancy_group": ["冗余组", "主备组", "双系组", "redundancy_group"],
 }
 
 
@@ -72,6 +105,8 @@ class _IdGen:
 
 
 def _norm(s: Any) -> str:
+    if s is None:
+        return ""
     return str(s).strip().replace(" ", "").lower()
 
 
@@ -99,6 +134,20 @@ def _to_class(v: Any) -> str | None:
     return None
 
 
+def _to_sub_cls(v: Any) -> str:
+    s = _norm(v)
+    if not s:
+        return ""
+    if s in SUB_CLS_NAME:
+        return s
+    if s in SUB_CLS_MAP:
+        return SUB_CLS_MAP[s]
+    for k, sub in SUB_CLS_MAP.items():
+        if k in s:
+            return sub
+    return s
+
+
 def _to_float(v: Any, default: float) -> float:
     try:
         return float(str(v).strip())
@@ -107,7 +156,7 @@ def _to_float(v: Any, default: float) -> float:
 
 
 def _to_bool(v: Any) -> bool:
-    return _norm(v) in {"是", "y", "yes", "true", "1", "屏蔽", "有"}
+    return _norm(v) in {"是", "y", "yes", "true", "1", "屏蔽", "内屏蔽", "有"}
 
 
 def _to_kind(v: Any) -> str:
@@ -117,6 +166,13 @@ def _to_kind(v: Any) -> str:
     if "排流" in s or "drain" in s:
         return "drain"
     return "normal"
+
+
+def _to_str(v: Any) -> str:
+    if v is None:
+        return ""
+    s = str(v).strip()
+    return "" if s.lower() == "none" else s
 
 
 # ---------------------------------------------------------------- Excel
@@ -174,13 +230,28 @@ def read_excel_netlist(path: str | Path, project: Project) -> NetlistResult:
         kind = _to_kind(cell("kind"))
         raw_id = str(cell("net_id") or "").strip()
         nid = raw_id if (raw_id and not re.match(r"^W\d+$", raw_id, re.I)) else idgen.next(cls, kind)
+
+        # 读取可选的子类细分字段（旧表无这些列时保持默认空值/False）
+        sub_cls = _to_sub_cls(cell("sub_cls"))
+        carrier_freq = _to_str(cell("carrier_freq"))
+        if carrier_freq.endswith(".0"):
+            carrier_freq = carrier_freq[:-2]
+        cable_group = _to_str(cell("cable_group"))
+        inner_shielded = _to_bool(cell("inner_shielded"))
+        redundancy_group = _to_str(cell("redundancy_group"))
+
         res.nets.append(Net(
             id=nid, src_cab=src_cab.id, src_term=st.key,
             dst_cab=dst_cab.id, dst_term=dt.key, cls=cls,
             core_mm2=_to_float(cell("core"), 0.0 if cls == "fiber" else 1.0),
             cores=max(1, int(_to_float(cell("cores"), 2 if cls == "fiber" else 1))),
-            shielded=_to_bool(cell("shield")),
-            note=str(cell("note") or ""), kind=kind,
+            shielded=_to_bool(cell("shield")) or inner_shielded,
+            note=_to_str(cell("note")), kind=kind,
+            sub_cls=sub_cls,
+            carrier_freq=carrier_freq,
+            cable_group=cable_group,
+            inner_shielded=inner_shielded,
+            redundancy_group=redundancy_group,
         ))
     return res
 
@@ -298,15 +369,23 @@ def read_circuit_dxf(path: str | Path, project: Project,
 # ---------------------------------------------------------------- 示例网表
 
 def generate_sample(project: Project) -> list[Net]:
-    """典型车站室内配线：电源(DY)、电源环连(DYH)、信号(XH)、通信(TX)、光缆(GL)、接地(JD)、排流线(PL)。"""
+    """典型车站室内配线：电源(DY)、电源环连(DYH)、信号(XH)、通信(TX)、光缆(GL)、接地(JD)、排流线(PL)。
+    动态按机柜类型名匹配，自动适配规范柜体编号（ZHG-01 / DYP-01 / FXG-01 / DLE-01 等）。
+    """
     nets: list[Net] = []
     idgen = _IdGen()
 
     def add(src: str, st: str, dst: str, dt: str, cls: str, core: float, cores: int,
-            shielded: bool = False, note: str = "", kind: str = "normal") -> None:
-        nets.append(Net(id=idgen.next(cls, kind), src_cab=src, src_term=st, dst_cab=dst, dst_term=dt,
-                        cls=cls, core_mm2=core, cores=cores, shielded=shielded,
-                        note=note, kind=kind))
+            shielded: bool = False, note: str = "", kind: str = "normal",
+            sub_cls: str = "", carrier_freq: str = "", cable_group: str = "",
+            inner_shielded: bool = False, redundancy_group: str = "") -> None:
+        nets.append(Net(
+            id=idgen.next(cls, kind), src_cab=src, src_term=st, dst_cab=dst, dst_term=dt,
+            cls=cls, core_mm2=core, cores=cores, shielded=shielded,
+            note=note, kind=kind,
+            sub_cls=sub_cls, carrier_freq=carrier_freq, cable_group=cable_group,
+            inner_shielded=inner_shielded, redundancy_group=redundancy_group,
+        ))
 
     cabs = list(project.cabinets.values())
     pwr = next((c for c in cabs if c.name == "智能电源屏"), None)
@@ -315,28 +394,32 @@ def generate_sample(project: Project) -> list[Net]:
                if c.name not in ("智能电源屏", "接地汇集排", "控制台")
                and "D1" in c.boards and "101-01" in c.terminals]
 
-    # 电源：电源屏零层 → 各柜零层 D1-01 / D1-02（-KF / +KF）
+    # 电源：电源屏零层 → 各柜零层 D1-01 / D1-02（-KF / +KF 24V 直流控制电源）
     if pwr:
         for i, cab in enumerate(targets):
             src_term = f"D1-{(i % 12) + 1:02d}"
-            add(pwr.id, src_term, cab.id, "D1-01", "power", 2.5, 2, note="-KF 控制电源")
-            add(pwr.id, src_term, cab.id, "D1-02", "power", 2.5, 2, note="+KF 控制电源")
+            add(pwr.id, src_term, cab.id, "D1-01", "power", 2.5, 2,
+                note="-KF 控制电源", sub_cls="power_dc")
+            add(pwr.id, src_term, cab.id, "D1-02", "power", 2.5, 2,
+                note="+KF 控制电源", sub_cls="power_dc")
 
     # 电源环连：同一排相邻柜同名电源端子串接（成环）
     for row in ([c for c in targets if c.y > 3000], [c for c in targets if c.y <= 3000]):
         row.sort(key=lambda c: c.x)
         for a, b in zip(row, row[1:] + row[:1]):
-            add(a.id, "D1-01", b.id, "D1-01", "power", 2.5, 2, note="电源环连（柜间串接）", kind="ring")
-            add(a.id, "D1-02", b.id, "D1-02", "power", 2.5, 2, note="电源环连（柜间串接）", kind="ring")
+            add(a.id, "D1-01", b.id, "D1-01", "power", 2.5, 2,
+                note="电源环连（柜间串接）", kind="ring", sub_cls="power_dc")
+            add(a.id, "D1-02", b.id, "D1-02", "power", 2.5, 2,
+                note="电源环连（柜间串接）", kind="ring", sub_cls="power_dc")
 
-    # 信号：组合柜 → 分线柜（室外电缆芯线，屏蔽）
+    # 信号：组合柜 → 分线柜（室内已防雷配线，屏蔽）
     fxj = [c.id for c in cabs if c.name == "分线柜"]
     if fxj:
         for i, cab in enumerate(c for c in cabs if c.name == "组合柜"):
             target = fxj[i % len(fxj)]
             for k in range(1, 7):
                 add(cab.id, f"101-{k:02d}", target, f"1{i + 1:02d}-{k:02d}", "signal", 1.0, 4,
-                    shielded=True, note=f"室外电缆芯线 {k}（联锁）")
+                    shielded=True, note=f"室内净线芯线 {k}（联锁）", sub_cls="indoor_clean")
 
     # 信号：联锁 → 执行柜
     ls = next((c.id for c in cabs if c.name == "计算机联锁柜"), None)
@@ -347,7 +430,7 @@ def generate_sample(project: Project) -> list[Net]:
                 j += 1
                 for k in range(1, 4):
                     add(ls, f"201-{(j - 1) * 3 + k:02d}", cab.id, f"102-{k:02d}", "signal", 1.0, 2,
-                        note="联锁驱动/采集")
+                        note="联锁驱动/采集", sub_cls="indoor_clean")
 
     # 信号：移频/电码化/区间柜 → 分线柜
     if fxj:
@@ -357,32 +440,38 @@ def generate_sample(project: Project) -> list[Net]:
                 for k in range(1, 4):
                     idx += 1
                     add(cab.id, f"101-{k:02d}", fxj[0], f"103-{idx:02d}", "signal", 1.0, 4,
-                        shielded=True, note="轨道电路/电码化")
+                        shielded=True, note="轨道电路/电码化", sub_cls="indoor_clean")
 
     # 通信：联锁 → 监测 / TDCS
     if ls:
-        for name, n in (("微机监测柜", 4), ("TDCS/CTC柜", 2)):
+        for name, n, sub in (("微机监测柜", 4, "csm_monitor"), ("TDCS/CTC柜", 2, "")):
             for cab in (c for c in cabs if c.name == name):
                 for k in range(1, n + 1):
-                    add(ls, f"202-{k:02d}", cab.id, f"101-{k:02d}", "comm", 0.5, 2, note="监测/远动通道")
+                    add(ls, f"202-{k:02d}", cab.id, f"101-{k:02d}", "comm", 0.5, 2,
+                        note="监测/远动通道", sub_cls=sub)
 
     # 光缆：联锁 ↔ 列控中心 / 接口柜（双通道冗余光纤，走专用光纤槽道）
     has_fiber_duct = any("fiber" in t.allowed for t in project.trays)
     if ls and has_fiber_duct:
         tcc = next((c for c in cabs if c.name == "车站列控中心"), None)
         if tcc and "203-01" in project.cabinets[ls].terminals and "101-01" in tcc.terminals:
-            add(ls, "203-01", tcc.id, "101-01", "fiber", 0.0, 4, note="联锁-列控主用单模光缆")
-            add(ls, "203-02", tcc.id, "101-02", "fiber", 0.0, 4, note="联锁-列控备用单模光缆")
+            add(ls, "203-01", tcc.id, "101-01", "fiber", 0.0, 4,
+                note="联锁-列控主用单模光缆", redundancy_group="CBI-TCC-AB")
+            add(ls, "203-02", tcc.id, "101-02", "fiber", 0.0, 4,
+                note="联锁-列控备用单模光缆", redundancy_group="CBI-TCC-AB")
         jk = next((c for c in cabs if c.name == "接口柜"), None)
         if jk and "203-03" in project.cabinets[ls].terminals and "101-01" in jk.terminals:
-            add(ls, "203-03", jk.id, "101-01", "fiber", 0.0, 4, note="联锁-接口柜主用光缆")
-            add(ls, "203-04", jk.id, "101-02", "fiber", 0.0, 4, note="联锁-接口柜备用光缆")
+            add(ls, "203-03", jk.id, "101-01", "fiber", 0.0, 4,
+                note="联锁-接口柜主用光缆", redundancy_group="CBI-JKG-AB")
+            add(ls, "203-04", jk.id, "101-02", "fiber", 0.0, 4,
+                note="联锁-接口柜备用光缆", redundancy_group="CBI-JKG-AB")
 
-    # 接地：各柜 → 接地汇集排
+    # 接地：各柜 → 接地汇集排（等电位保护地）
     if gnd:
         for i, cab in enumerate(c for c in cabs if c.name != "接地汇集排" and "D1-03" in c.terminals):
             src = "D2-01" if cab.name == "智能电源屏" else "D1-03"
-            add(cab.id, src, gnd.id, f"D1-{(i % 10) + 1:02d}", "ground", 16.0, 1, note="保护接地")
+            add(cab.id, src, gnd.id, f"D1-{(i % 10) + 1:02d}", "ground", 16.0, 1,
+                note="保护接地", sub_cls="ground_protect")
 
     # 排流线：有屏蔽线的柜 → 接地汇集排（D1-17 为排流线专用端子）
     if gnd:
@@ -390,5 +479,5 @@ def generate_sample(project: Project) -> list[Net]:
         for i, cid in enumerate(sorted(holders)):
             if "D1-17" in project.cabinets[cid].terminals:
                 add(cid, "D1-17", gnd.id, f"D1-{(i % 8) + 1:02d}", "ground", 4.0, 1,
-                    note="屏蔽层排流线（串接至 DLE）", kind="drain")
+                    note="屏蔽层排流线（串接至 DLE）", kind="drain", sub_cls="ground_shield")
     return nets

@@ -1,17 +1,19 @@
 {
   "meta": {
     "note": "阈值可由设计方签认后直接修改本文件生效，无需改代码。clause 标注「行业惯例（拟定）」的条目为按通行做法拟定，签认前可置 enabled=false。",
-    "version": "1.1",
+    "version": "1.2",
     "signed_by": "",
     "signed_at": ""
   },
   "rules": [
     {
       "id": "R01",
-      "title": "电源线与信号线不得同槽敷设",
-      "clause": "TB 10007 系列（条款号待填）｜行业惯例（拟定）",
+      "title": "强弱电隔离与交直流电源分槽校验",
+      "clause": "TB 10007 / Q/CR 9521-2018 §4.1.1（含道岔380V/点灯220V等效强电与交直流分离）",
       "severity": "hard",
-      "params": {},
+      "params": {
+        "check_ac_dc_split": true
+      },
       "enabled": true
     },
     {
@@ -132,16 +134,16 @@
     },
     {
       "id": "R14",
-      "title": "屏蔽电缆必须做排流线并接至接地汇集排",
-      "clause": "材料3/4：排流线接 17、18 端子并串接至 DLE",
+      "title": "屏蔽排流线与接地分区（FLE/DLE）隔离校验",
+      "clause": "Q/CR 9521-2018 §4.8.2 / 材料3/4（17/18专用端子禁直连，FLE与DLE严禁混槽混排）",
       "severity": "hard",
       "params": {},
       "enabled": true
     },
     {
       "id": "R15",
-      "title": "端子编号必须符合三段式",
-      "clause": "材料4·S8（柜名-板号-行号）",
+      "title": "机柜功能编号与定长三段式端子编号校验",
+      "clause": "工程编码规范（柜号 ^[A-Z]{3}-\\d{2}$ + 端子 104-12 / D1-05 / P1-01）",
       "severity": "advisory",
       "params": {},
       "enabled": true
@@ -186,7 +188,12 @@
       "clause": "Q/CR 9521-2018 §4.1.1 / TB 10007",
       "severity": "hard",
       "params": {
-        "lightning_cabinet_keywords": ["防雷", "分线", "成端", "综合柜"]
+        "lightning_cabinet_keywords": [
+          "防雷",
+          "分线",
+          "成端",
+          "综合柜"
+        ]
       },
       "enabled": true
     },
