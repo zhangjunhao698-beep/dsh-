@@ -462,26 +462,38 @@ function depthAt(x,y){
   return (x-cx)*Math.sin(ya)+(y-cy)*Math.cos(ya);
 }
 function drawCab3D(c){
+  const ct=catalogTypeFor(c.name);
+  const mdl=modelOfCab(c);
+  const cabH=(mdl&&mdl.h)?mdl.h:c.h;
+  const style=(ct&&ct.style)||"rack";
+  const palette={
+    panel:        ["255,232,214","248,215,190","255,244,230"], // 智能电源屏（暖橙色）
+    terminal_rows:["235,251,238","211,249,216","244,252,245"], // 防雷分线柜（淡绿色）
+    desk:         ["243,240,255","229,219,255","248,245,255"], // 控制台/终端桌（淡紫色）
+    bar:          ["255,243,191","255,236,153","255,249,219"], // 接地汇集排（铜黄色）
+    rack:         ["231,245,255","215,235,250","224,240,255"], // 标准机柜/组合架（天蓝色）
+  }[style]||["231,245,255","215,235,250","224,240,255"];
+
   const corners=[[c.x,c.y],[c.x+c.w,c.y],[c.x+c.w,c.y+c.d],[c.x,c.y+c.d]];
-  const base=corners.map(p=>P3(p[0],p[1],0)),top=corners.map(p=>P3(p[0],p[1],c.h));
+  const base=corners.map(p=>P3(p[0],p[1],0)),top=corners.map(p=>P3(p[0],p[1],cabH));
   const selRoute=selNet?STATE.routes.find(x=>x.net===selNet):null;
   const sel=selCab===c.id||(selRoute&&(c.id===selRoute.src||c.id===selRoute.dst));
   for(let i=0;i<4;i++){
     const j=(i+1)%4;
     ctx.beginPath();ctx.moveTo(base[i][0],base[i][1]);ctx.lineTo(base[j][0],base[j][1]);
     ctx.lineTo(top[j][0],top[j][1]);ctx.lineTo(top[i][0],top[i][1]);ctx.closePath();
-    const front=(c.facing==="S"&&i===0)||(c.facing==="N"&&i===2);
+    const front=(c.facing==="S"&&i===0)||(c.facing==="N"&&i===2)||(c.facing==="E"&&i===1)||(c.facing==="W"&&i===3);
     ctx.fillStyle=sel?`rgba(255,243,191,${ghost?0.45:0.95})`
-      :(front?`rgba(231,245,255,${ghost?0.22:0.95})`:`rgba(215,235,250,${ghost?0.18:0.85})`);
+      :(front?`rgba(${palette[0]},${ghost?0.24:0.95})`:`rgba(${palette[1]},${ghost?0.18:0.86})`);
     ctx.fill();
     ctx.strokeStyle=sel?"#f59f00":"#adb5bd";ctx.lineWidth=sel?1.2:0.7;ctx.stroke();
   }
   ctx.beginPath();top.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));ctx.closePath();
-  ctx.fillStyle=sel?`rgba(255,236,153,${ghost?0.4:0.95})`:`rgba(224,240,255,${ghost?0.22:0.95})`;
+  ctx.fillStyle=sel?`rgba(255,236,153,${ghost?0.4:0.95})`:`rgba(${palette[2]},${ghost?0.22:0.95})`;
   ctx.fill();ctx.strokeStyle="#adb5bd";ctx.stroke();
-  const q=P3(c.x+c.w/2,c.y+c.d/2,c.h);
+  const q=P3(c.x+c.w/2,c.y+c.d/2,cabH);
   ctx.fillStyle="#1864ab";ctx.font="9px Microsoft YaHei";ctx.textAlign="center";
-  ctx.fillText(c.code,q[0],q[1]-3);
+  ctx.fillText(c.id||c.code,q[0],q[1]-3);
   if(view.scale>0.06){ctx.fillStyle="#495057";ctx.font="7.5px Microsoft YaHei";ctx.fillText(c.name,q[0],q[1]+9);}
 }
 function draw3D(){
@@ -612,7 +624,17 @@ el("btnClearSearch").onclick=()=>{el("netSearch").value="";updateSearchUI();};
 
 /* ---------------- 侧栏 ---------------- */
 function cabName(id){const c=STATE.cabinets.find(x=>x.id===id);return c?`${c.name}(${c.code})`:id;}
-function modelOfCab(c){const t=(CATALOG&&CATALOG.types&&CATALOG.types[c.name])||null;
+function catalogTypeFor(name){
+  if(!CATALOG||!CATALOG.types||!name)return null;
+  if(CATALOG.types[name])return CATALOG.types[name];
+  const nm=String(name).trim().toUpperCase();
+  for(const [k,t] of Object.entries(CATALOG.types)){
+    const al=t.aliases||[];
+    if(al.some(a=>String(a).toUpperCase()===nm||nm.includes(String(a).toUpperCase())))return t;
+  }
+  return null;
+}
+function modelOfCab(c){const t=catalogTypeFor(c.name);
   const ms=t?t.models:[];const id=modelOf[c.id]||(ms[0]&&ms[0].id);return ms.find(m=>m.id===id)||ms[0]||null;}
 
 function setAsideWide(wide){
@@ -663,7 +685,7 @@ function renderCabinet(st,aside,box){
   const nets=Object.entries(c.terminals||{});
   const grid=board?boardGrid(c,board):"";
   const face=model?faceplate(c,model,boards):"";
-  const ms=(CATALOG&&CATALOG.types&&CATALOG.types[c.name]&&CATALOG.types[c.name].models)||[];
+  const _ct=catalogTypeFor(c.name);const ms=(_ct&&_ct.models)||[];
   box.innerHTML=`
     <div class="panel-head"><div><div class="t">${c.name} <span class="c">${c.code} · ${c.id}</span></div>
       <div class="c">${c.w}×${c.d}×${c.h}mm · 在用端子 ${nets.length} 个 · 板 ${boards.length} 块</div></div></div>

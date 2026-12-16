@@ -27,6 +27,125 @@ WALLS = [3000.0, 8500.0]
 
 CLS_NAME = {"power": "电源", "signal": "信号", "comm": "通信", "fiber": "光缆", "ground": "接地"}
 
+# 设计院图纸设备名称 -> 标准设备模板名称（对应 device_models.json 与 layout.json 的 type_defaults）
+# 按匹配优先级从具体到通用排列，实现非标准名称自动识别与模板替换
+DEVICE_TYPE_RULES: list[tuple[str, str]] = [
+    ("防雷分线", "分线柜"),
+    ("分线柜", "分线柜"),
+    ("防雷柜", "防雷柜"),
+    ("区间综合", "区间综合柜"),
+    ("站内综合", "站内综合柜"),
+    ("综合架", "区间综合柜"),
+    ("区间组合", "区间组合柜"),
+    ("车站组合", "组合柜"),
+    ("组合架", "组合柜"),
+    ("组合柜", "组合柜"),
+    ("微机监测接口", "接口柜"),
+    ("联锁接口", "接口柜"),
+    ("接口柜", "接口柜"),
+    ("微机监测", "微机监测柜"),
+    ("监测柜", "微机监测柜"),
+    ("区间移频", "区间移频柜"),
+    ("电码化移频", "站内移频柜"),
+    ("站内移频", "站内移频柜"),
+    ("移频", "站内移频柜"),
+    ("电码化", "站内电码化柜"),
+    ("联锁屏", "智能电源屏"),
+    ("区间屏", "智能电源屏"),
+    ("电源屏", "智能电源屏"),
+    ("联锁柜", "计算机联锁柜"),
+    ("计算机联锁", "计算机联锁柜"),
+    ("列控", "车站列控中心"),
+    ("TDCS", "TDCS/CTC柜"),
+    ("CTC", "TDCS/CTC柜"),
+    ("转辙机", "转辙机柜"),
+    ("终端桌", "控制台"),
+    ("控制台", "控制台"),
+    ("接地", "接地汇集排"),
+]
+
+
+def load_device_catalog(catalog_path: str | Path | None = None) -> dict[str, Any]:
+    """加载 data/device_models.json 设备模板库（找不到时安全返回空结构）。"""
+    p = Path(catalog_path) if catalog_path else (Path(__file__).resolve().parents[1] / "data" / "device_models.json")
+    if not p.is_file():
+        return {"types": {}}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {"types": {}}
+
+
+def resolve_device_type(
+    raw_name: str,
+    known_types: dict[str, Any] | None = None,
+    catalog: dict[str, Any] | None = None,
+) -> str:
+    """将设计院图纸上的非标准设备名称自动映射到系统标准设备模板名称。
+    优先匹配 device_models.json 的标准名与 aliases 别名，再兜底使用内置关键字规则。
+    """
+    name = str(raw_name or "").strip()
+    if not name:
+        return "组合柜"
+    cat_types = (catalog or load_device_catalog()).get("types", {})
+    if name in cat_types or (known_types and name in known_types):
+        return name
+
+    nu = name.upper()
+    # 1) 优先精确匹配 device_models.json 中的 aliases
+    for std_name, cfg in cat_types.items():
+        for alias in cfg.get("aliases", []):
+            au = str(alias).strip().upper()
+            if au and au == nu:
+                return std_name
+
+    # 2) 其次按最长别名子串匹配（防止短别名“组合架”抢先截胡“区间组合架”）
+    best_match: tuple[int, str] | None = None
+    for std_name, cfg in cat_types.items():
+        for alias in cfg.get("aliases", []):
+            au = str(alias).strip().upper()
+            if au and au in nu:
+                if best_match is None or len(au) > best_match[0]:
+                    best_match = (len(au), std_name)
+    if best_match is not None:
+        return best_match[1]
+
+    # 2) 兜底按内置关键字规则匹配
+    for kw, std_name in DEVICE_TYPE_RULES:
+        if kw.upper() in nu:
+            return std_name
+    return name
+
+
+def spec_from_catalog(
+    raw_name: str,
+    defaults: dict[str, Any] | None = None,
+    catalog: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any], str]:
+    """根据原始设备名自动匹配标准模板，返回 (标准模板名, 合并后的端子板/高度规格, 默认型号ID)。"""
+    cat = catalog or load_device_catalog()
+    cat_types = cat.get("types", {})
+    std_name = resolve_device_type(raw_name, defaults, cat)
+
+    # 基础默认规格 + layout.json 的 type_defaults
+    spec = dict(DEFAULT_SPEC)
+    if defaults:
+        spec.update(defaults.get(std_name, {}))
+        spec.update(defaults.get(raw_name, {}))
+
+    # 直接调用 device_models.json 对应模板的首个型号参数（高度、侧面端子板数量等）
+    model_id = ""
+    tcfg = cat_types.get(std_name)
+    if tcfg and tcfg.get("models"):
+        m0 = tcfg["models"][0]
+        model_id = str(m0.get("id", ""))
+        if "h" in m0:
+            spec["height"] = float(m0["h"])
+        if "side" in m0 and std_name not in (defaults or {}):
+            spec["side_boards"] = len(m0["side"])
+    return std_name, spec, model_id
+
+
 # 二级线缆子类名称映射（向下兼容：未填写 sub_cls 时保持为空字符串 ""）
 SUB_CLS_NAME = {
     # signal 子类
@@ -250,6 +369,7 @@ class Cabinet:
     h: float
     facing: str
     drops: list[str] | None = None
+    model_id: str = ""
     boards: dict[str, TerminalBoard] = field(default_factory=dict)
     terminals: dict[str, Terminal] = field(default_factory=dict)
 
@@ -304,6 +424,66 @@ class Cabinet:
             row = int(k[1:])
             return self.terminals.get(f"1{_fmt(col)}-{_fmt(row)}")
         return None
+
+    def ensure_terminal(self, ref: str) -> Terminal | None:
+        """查找端子；若属于真实图纸标准板号（D1..D9 或 1..12 板 01..12 列 01..18 行）且尚未建板，则自动补建。"""
+        t = self.terminal(ref)
+        if t is not None:
+            return t
+        k = str(ref).strip().upper().replace(" ", "")
+        if k.startswith(self.id.upper() + "-"):
+            k = k[len(self.id) + 1:]
+
+        # 1) 零层端子 D1-01..D9-36
+        m_zero = re.match(r"^D([1-9])-(\d{1,2})$", k)
+        if m_zero:
+            bid = f"D{m_zero.group(1)}"
+            seq_num = int(m_zero.group(2))
+            if 1 <= seq_num <= 36 and bid not in self.boards:
+                board = TerminalBoard(
+                    id=bid, kind="zero", layout="2x18", rows=18, cols=2,
+                    cabinet=self.id, purpose="零层引入/电源端子",
+                )
+                seq = 0
+                for r in range(1, 19):
+                    for c in range(1, 3):
+                        seq += 1
+                        key = f"{bid}-{_fmt(seq)}"
+                        tm = Terminal(
+                            id=f"{self.id}-{key}", key=key, cabinet=self.id,
+                            board=bid, kind="zero", col=c, row=r, seq=seq - 1, label=key,
+                        )
+                        board.terminals[tm.key] = tm
+                self.boards[bid] = board
+                self.terminals.update(board.terminals)
+            return self.terminal(k)
+
+        # 2) 侧面端子 {板号 1..12}{列号 01..12}-{行号 01..18}，如 801-5 / 1001-1
+        m_side = re.match(r"^(\d{1,2})(\d{2})-(\d{1,2})$", k)
+        if m_side:
+            bid = str(int(m_side.group(1)))
+            col = int(m_side.group(2))
+            row = int(m_side.group(3))
+            if 1 <= int(bid) <= 12 and 1 <= col <= 12 and 1 <= row <= 18 and bid not in self.boards:
+                board = TerminalBoard(
+                    id=bid, kind="side", layout="12x18", rows=18, cols=12,
+                    cabinet=self.id, purpose="组合侧面端子",
+                )
+                for c in range(1, 13):
+                    for r in range(1, 19):
+                        seq = (c - 1) * 18 + (r - 1)
+                        key = f"{bid}{_fmt(c)}-{_fmt(r)}"
+                        tm = Terminal(
+                            id=f"{self.id}-{key}", key=key, cabinet=self.id, board=bid,
+                            kind="side", col=c, row=r, seq=seq, label=f"{_fmt(c)}-{_fmt(r)}",
+                        )
+                        board.terminals[tm.key] = tm
+                self.boards[bid] = board
+                self.terminals.update(board.terminals)
+            return self.terminal(k)
+
+        return None
+
 
 
 @dataclass
@@ -528,13 +708,14 @@ def load_project(layout_path: str | Path) -> Project:
     pens = [Penetration(**p) for p in raw.get("penetrations", [])]
     trays = [Tray(**t) for t in raw["trays"]]
     cabinets: dict[str, Cabinet] = {}
+    catalog = load_device_catalog()
     for c in raw["cabinets"]:
-        spec = {**DEFAULT_SPEC, **defaults.get(c["name"], {})}
+        std_name, spec, model_id = spec_from_catalog(c["name"], defaults, catalog)
         cab = Cabinet(
-            id=c["id"], code=str(c["code"]), name=c["name"],
+            id=c["id"], code=str(c["code"]), name=std_name,
             x=float(c["x"]), y=float(c["y"]), w=float(c["w"]), d=float(c["d"]),
             h=float(spec.get("height", 2350)), facing=c.get("facing", "S"),
-            drops=c.get("drops"),
+            drops=c.get("drops"), model_id=c.get("model_id", model_id),
         )
         cab.boards = build_boards(cab.id, cab.name, spec)
         for b in cab.boards.values():

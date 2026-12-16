@@ -1,7 +1,7 @@
 """DXF 读写：支持两种布置图 DXF 输入模式：
 1. 标准语义 DXF（带 RAILWIRE XDATA：ROOM / PEN / SIG-TRAY / CAB）
 2. 设计院真实 CAD 布置图（如 LDD04：自动解析图例表、LWPOLYLINE + 散落 LINE 矩形机柜、
-   AXIS 轴线房间边界、坐标归一化，并在缺走线架时自动生成 4 层基础走线架）。
+   AXIS 轴线房间边界、坐标归一化、自动匹配并套用系统标准设备模板，缺走线架时自动生成 4 层基础走线架）。
 """
 from __future__ import annotations
 
@@ -19,6 +19,9 @@ from .model import (
     Room,
     Tray,
     build_boards,
+    load_device_catalog,
+    resolve_device_type,
+    spec_from_catalog,
 )
 
 APPID = "RAILWIRE"
@@ -27,7 +30,7 @@ LAYER_PEN = "PEN"
 LAYER_TRAY = "SIG-TRAY"
 LAYER_CAB = "CAB"
 
-# 设备名称 -> 规范三位功能前缀（按匹配优先级排序，注意“微机监测”排在“接口柜”之前）
+# 设备名称 -> 规范三位功能前缀（按匹配优先级排序）
 NAME_TO_PREFIX: list[tuple[str, str]] = [
     ("防雷分线", "FLF"),
     ("分线柜", "FXG"),
@@ -39,22 +42,25 @@ NAME_TO_PREFIX: list[tuple[str, str]] = [
     ("车站组合", "ZHG"),
     ("组合架", "ZHG"),
     ("组合柜", "ZHG"),
-    ("微机监测", "CSM"),
-    ("监测柜", "CSM"),
+    ("微机监测接口", "JKG"),
     ("联锁接口", "JKG"),
     ("接口柜", "JKG"),
+    ("微机监测", "CSM"),
+    ("监测柜", "CSM"),
     ("区间移频", "QYP"),
     ("电码化移频", "ZYP"),
+    ("站内移频", "ZYP"),
     ("移频", "YPG"),
     ("电码化", "DMH"),
     ("联锁屏", "DYP"),
     ("区间屏", "DYP"),
     ("电源屏", "DYP"),
     ("联锁柜", "CBI"),
-    ("联锁", "CBI"),
+    ("计算机联锁", "CBI"),
     ("列控", "TCC"),
     ("TDCS", "CTC"),
     ("CTC", "CTC"),
+    ("转辙机", "ZZJ"),
     ("终端桌", "KZT"),
     ("控制台", "KZT"),
     ("接地", "DLE"),
@@ -142,7 +148,7 @@ def export_layout_dxf(layout_path: str | Path, out_path: str | Path) -> Path:
     return Path(out_path)
 
 
-# ---------------------------------------------------------------- 设计院 CAD 图纸降级解析
+# ---------------------------------------------------------------- 设计院 CAD 图纸智能解析
 
 def _clean_mtext(s: str) -> str:
     s = s.replace("\\P", " ")
@@ -164,7 +170,7 @@ def _merge_intervals(ivs: list[tuple[float, float]], tol: float = 5.0) -> list[t
 
 
 def _parse_cad_floorplan(doc, dxf_path: str | Path, defaults: dict) -> Project:
-    """解析设计院常规 CAD 布置图（无 RAILWIRE XDATA 时自动启用）。"""
+    """解析设计院常规 CAD 布置图（无 RAILWIRE XDATA 时自动启用），并自动匹配套用系统设备模板。"""
     msp = doc.modelspace()
 
     # 1. 收集所有文字（TEXT / MTEXT）
@@ -270,9 +276,10 @@ def _parse_cad_floorplan(doc, dxf_path: str | Path, defaults: dict) -> Project:
         if best_t is None:
             continue
         raw_lbl = best_t["text"]
+        raw_name = legend_map.get(raw_lbl, raw_lbl)
         raw_cabs.append({
             "x0": x0, "y0": y0, "x1": x1, "y1": y1,
-            "code": raw_lbl, "name": legend_map.get(raw_lbl, raw_lbl),
+            "code": raw_lbl, "raw_name": raw_name,
         })
 
     if not raw_cabs:
@@ -319,21 +326,34 @@ def _parse_cad_floorplan(doc, dxf_path: str | Path, defaults: dict) -> Project:
                           polygon=[(a, 0.0), (b, 0.0), (b, total_h), (a, total_h)],
                           floor="防静电地板"))
 
-    # 6. 构建规范机柜与端子板
+    # 6. 构建规范机柜并自动匹配替换系统标准设备模板（device_models.json + type_defaults）
     raw_cabs.sort(key=lambda c: (round(c["x0"] / 300), -c["y0"]))
     pre_cnt: Counter[str] = Counter()
     cabinets: dict[str, Cabinet] = {}
+    mapped_pairs: list[str] = []
+    catalog = load_device_catalog()
     for c in raw_cabs:
-        pre = _prefix_for_name(c["name"])
+        raw_name = c["raw_name"]
+        # 直接匹配并调用 device_models.json 与 type_defaults 中的标准设备模板
+        std_name, spec, model_id = spec_from_catalog(raw_name, defaults, catalog)
+        if std_name != raw_name and f"{raw_name}→{std_name}" not in mapped_pairs:
+            mapped_pairs.append(f"{raw_name}→{std_name}")
+
+        pre = _prefix_for_name(raw_name)
         pre_cnt[pre] += 1
         cid = f"{pre}-{pre_cnt[pre]:02d}"
-        spec = {**DEFAULT_SPEC, **defaults.get(c["name"], {})}
+
         cab = Cabinet(
-            id=cid, code=c["code"], name=c["name"],
-            x=round(c["x0"] - ox, 1), y=round(c["y0"] - oy, 1),
-            w=round(c["x1"] - c["x0"], 1), d=round(c["y1"] - c["y0"], 1),
+            id=cid,
+            code=c["code"],
+            name=std_name,
+            x=round(c["x0"] - ox, 1),
+            y=round(c["y0"] - oy, 1),
+            w=round(c["x1"] - c["x0"], 1),
+            d=round(c["y1"] - c["y0"], 1),
             h=float(spec.get("height", 2350)),
             facing="E" if (c["y1"] - c["y0"]) >= (c["x1"] - c["x0"]) else "S",
+            model_id=model_id,
         )
         cab.boards = build_boards(cab.id, cab.name, spec)
         for b in cab.boards.values():
@@ -368,13 +388,15 @@ def _parse_cad_floorplan(doc, dxf_path: str | Path, defaults: dict) -> Project:
 
     proj = Project(
         meta={
-            "project": f"来自设计院图纸 {Path(dxf_path).name}（自动解析）",
+            "project": f"来自设计院图纸 {Path(dxf_path).name}（自动解析并匹配设备模板）",
             "origin_offset": [ox, oy],
             "walls_x": [round(wx - ox, 1) for wx in partition_xs],
         },
         rooms=rooms, penetrations=pens, trays=trays, cabinets=cabinets,
     )
-    proj.issues.append("已启用设计院 CAD 布置图自动解析模式，并自动生成 4 层基础走线架（可按需微调）。")
+    if mapped_pairs:
+        proj.issues.append(f"已自动将设计院设备名映射为标准模板：{', '.join(mapped_pairs)}")
+    proj.issues.append("已自动补齐 4 层基础走线架与隔墙预留孔洞。")
     return proj
 
 
@@ -432,23 +454,22 @@ def read_layout_dxf(dxf_path: str | Path, type_defaults: dict | None = None) -> 
         if "ID" not in attribs:
             problems.append(f"柜体块参照 {ref.dxf.handle} 缺少 ID 属性，已跳过")
             continue
-        name = attribs.get("NAME", "设备")
-        spec = {**DEFAULT_SPEC, **defaults.get(name, {})}
+        raw_name = attribs.get("NAME", "设备")
+        std_name, spec, model_id = spec_from_catalog(raw_name, defaults)
         xd = _read_xd(ref)
         drops = [s for s in xd.get("DROPS", "").split(",") if s] or None
         cab = Cabinet(
-            id=attribs["ID"], code=attribs.get("CODE", ""), name=name,
+            id=attribs["ID"], code=attribs.get("CODE", ""), name=std_name,
             x=ref.dxf.insert.x, y=ref.dxf.insert.y,
             w=float(attribs.get("W", 900)), d=float(attribs.get("D", 600)),
             h=float(spec.get("height", 2350)), facing=attribs.get("FACING", "S"),
-            drops=drops,
+            drops=drops, model_id=model_id,
         )
         cab.boards = build_boards(cab.id, cab.name, spec)
         for b in cab.boards.values():
             cab.terminals.update(b.terminals)
         cabinets[cab.id] = cab
 
-    # 若未识别到标准语义图元，自动切换为设计院 CAD 布置图智能解析模式
     if not rooms and not cabinets:
         return _parse_cad_floorplan(doc, dxf_path, defaults)
 

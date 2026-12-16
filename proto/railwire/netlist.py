@@ -259,6 +259,278 @@ def read_excel_netlist(path: str | Path, project: Project) -> NetlistResult:
     return res
 
 
+
+# ---------------------------------------------------------------- 设计院 CAD 配线图映射与解析（LDD29..LDD34）
+
+# 按机柜规范前缀匹配（不受 cab.name 是否映射为标准模板名的影响）
+_RACK_CODE_TO_PREFIX_IDX: dict[str, tuple[str, int]] = {
+    "11": ("ZHG-", 0), "12": ("ZHG-", 1), "13": ("ZHG-", 2), "14": ("ZHG-", 3),
+    "21": ("ZHG-", 4), "22": ("ZHG-", 5), "23": ("ZHG-", 6), "24": ("ZHG-", 7),
+    "31": ("ZHG-", 8), "32": ("ZHG-", 9), "33": ("ZHG-", 10), "34": ("ZHG-", 11),
+    "M1": ("DMH-", 0), "M2": ("DMH-", 1),
+    "ZY1": ("QZG-", 0), "ZY2": ("QZG-", 1),
+    "JK": ("JKG-", 0),
+}
+
+
+def _cabs_by_prefix(project: Project, prefixes: tuple[str, ...]) -> list[Any]:
+    return sorted(
+        [c for c in project.cabinets.values() if any(c.id.upper().startswith(p) for p in prefixes)],
+        key=lambda c: c.id,
+    )
+
+
+def _resolve_design_cabinet(project: Project, code: str) -> Any | None:
+    """将设计院配线图中的架号（如 11..34 / M1 / ZY1 / F1 / JKD）映射到当前工程机柜。"""
+    c = code.strip().upper()
+    if c in project.cabinets:
+        return project.cabinets[c]
+    if c in _RACK_CODE_TO_PREFIX_IDX:
+        pre, idx = _RACK_CODE_TO_PREFIX_IDX[c]
+        cands = _cabs_by_prefix(project, (pre,))
+        if idx < len(cands):
+            return cands[idx]
+        if cands:
+            return cands[idx % len(cands)]
+    if c.startswith("F1"):
+        cands = _cabs_by_prefix(project, ("FLF-", "FXG-"))
+        return cands[0] if cands else None
+    if c.startswith("JKD"):
+        cands = _cabs_by_prefix(project, ("JKG-",))
+        return cands[0] if cands else None
+    return project.resolve_cabinet(c)
+
+
+def _clean_dxf_text(s: str) -> str:
+    s = s.replace("\\P", " ")
+    s = re.sub(r"\\[A-Za-z][^;]*;", "", s)
+    return s.replace("{", "").replace("}", "").strip()
+
+
+def _parse_cad_wiring_tables(doc, path: str | Path, project: Project) -> NetlistResult:
+    """自动识别并解析设计院 CAD 配线图（LDD29 / LDD30 / LDD31 / LDD32 / LDD33 / LDD34）。"""
+    fname = Path(path).name
+    res = NetlistResult(source=f"dxf:{fname}")
+    msp = doc.modelspace()
+
+    texts: list[tuple[float, float, str, str]] = []
+    for e in msp.query("TEXT MTEXT"):
+        try:
+            p = e.dxf.insert
+            raw_t = e.plain_text() if e.dxftype() == "MTEXT" else e.dxf.text
+            t = _clean_dxf_text(str(raw_t or ""))
+            if t:
+                texts.append((float(p.x), float(p.y), t, e.dxf.layer))
+        except Exception:
+            continue
+
+    all_joined = " ".join(t[2] for t in texts[:300]) + " " + " ".join(t[2] for t in texts[-100:])
+    idgen = _IdGen()
+
+    def _add_net(src_cab, src_term_ref: str, dst_cab, dst_term_ref: str, cls: str,
+                 core_mm2: float = 1.0, cores: int = 2, shielded: bool = False,
+                 note: str = "", kind: str = "normal", sub_cls: str = "") -> None:
+        if src_cab is None or dst_cab is None or src_cab.id == dst_cab.id:
+            return
+        st = src_cab.ensure_terminal(src_term_ref) if hasattr(src_cab, "ensure_terminal") else src_cab.terminal(src_term_ref)
+        dt = dst_cab.ensure_terminal(dst_term_ref) if hasattr(dst_cab, "ensure_terminal") else dst_cab.terminal(dst_term_ref)
+        if st is None or dt is None:
+            return
+        res.nets.append(Net(
+            id=idgen.next(cls, kind), src_cab=src_cab.id, src_term=st.key,
+            dst_cab=dst_cab.id, dst_term=dt.key, cls=cls,
+            core_mm2=core_mm2, cores=cores, shielded=shielded,
+            note=note, kind=kind, sub_cls=sub_cls, source_file=fname,
+        ))
+
+    # 1) LDD31：组合内部配线表 -> 自动跳过（单柜内部配线不走机房走线架）
+    if "内部配线" in fname or ("黄色电码化" in all_joined and "JKD-" not in all_joined and "F1-" not in all_joined):
+        res.issues.append(f"{fname}：识别为单柜内部继电器配线表，已自动跳过（不经过机房走线架）")
+        res.file_stats.append({"path": str(path), "name": fname, "count": 0})
+        return res
+
+    # 2) LDD29：接口柜配线图（JKD-1001..1009 / JKD-901..906 -> CBI & ZHG）
+    jkd_hdrs = [t for t in texts if re.match(r"^JKD-\d+$", t[2])]
+    if jkd_hdrs:
+        jkg_cabs = _cabs_by_prefix(project, ("JKG-",))
+        cbi_cabs = _cabs_by_prefix(project, ("CBI-",))
+        for hx, hy, hname, _ in jkd_hdrs:
+            blk_num = int(hname.split("-")[1])
+            jkg = jkg_cabs[0] if (blk_num >= 1000 and jkg_cabs) else (jkg_cabs[1] if len(jkg_cabs) > 1 else (jkg_cabs[0] if jkg_cabs else None))
+            board_id = max(1, blk_num % 100)
+            cell_txts = [t for t in texts if (hx - 25 <= t[0] <= hx + 25) and (hy - 290 <= t[1] <= hy - 5)]
+            dest_refs = [t for t in cell_txts if re.match(r"^[A-Z0-9]+-\d{3}-\d{1,2}$", t[2])]
+            pio_refs = [t for t in cell_txts if re.match(r"^PIO-", t[2], re.I)]
+            sig_names = [t for t in cell_txts if t not in dest_refs and t not in pio_refs
+                         and not re.fullmatch(r"\d{1,2}", t[2]) and t[2] != "名称"]
+
+            for dx, dy, dref, _ in dest_refs:
+                side_col = 1 if dx < hx else 2
+                row_idx = max(1, min(18, int(round((hy - 24.5 - dy) / 15.0)) + 1))
+                jkg_term = f"{board_id}{side_col:02d}-{row_idx:02d}"
+                sig = min(sig_names, key=lambda s: abs(s[0] - dx) + abs(s[1] - (dy + 10.0)), default=None)
+                sig_lbl = sig[2] if sig and abs(sig[1] - (dy + 10.0)) < 6.0 else ""
+
+                rack_code, bcol, brow = dref.split("-")
+                dst_cab = _resolve_design_cabinet(project, rack_code)
+                _add_net(jkg, jkg_term, dst_cab, f"{bcol}-{int(brow):02d}",
+                         "signal", 1.0, 2, note=f"接口配线 {sig_lbl} ({hname})".strip(), sub_cls="indoor_clean")
+
+            for px, py, pref, _ in pio_refs:
+                side_col = 1 if px < hx else 2
+                row_idx = max(1, min(18, int(round((hy - 19.5 - py) / 15.0)) + 1))
+                jkg_term = f"{board_id}{side_col:02d}-{row_idx:02d}"
+                m_pio = re.match(r"^PIO-I(\d+)-(\d+)$", pref, re.I)
+                if m_pio and cbi_cabs:
+                    cbi = cbi_cabs[(int(m_pio.group(1)) - 1) % len(cbi_cabs)]
+                    cbi_term = f"101-{min(18, int(m_pio.group(2))):02d}"
+                    _add_net(jkg, jkg_term, cbi, cbi_term,
+                             "signal", 0.5, 2, note=f"联锁PIO总线 {pref} ({hname})", sub_cls="indoor_clean")
+
+        res.file_stats.append({"path": str(path), "name": fname, "count": len(res.nets)})
+        return res
+
+    # 3) LDD30：室外防雷分线柜配线图（F1-1..F1-10 -> ZHG-01..12）
+    f_hdrs = [t for t in texts if re.match(r"^F\d+-\d+$", t[2])]
+    if f_hdrs:
+        flf_cabs = _cabs_by_prefix(project, ("FLF-", "FXG-"))
+        for hx, hy, hname, _ in f_hdrs:
+            blk_idx = int(hname.split("-")[1])
+            flf = flf_cabs[0] if (blk_idx <= 5 and flf_cabs) else (flf_cabs[-1] if flf_cabs else None)
+            board_id = ((blk_idx - 1) % 5) + 1
+            cell_txts = [t for t in texts if (hx - 260 <= t[0] <= hx + 260) and (hy - 115 <= t[1] <= hy - 5)]
+            dest_refs = [t for t in cell_txts if re.match(r"^[A-Z0-9]+-\d{3}-\d{1,2}$", t[2])]
+            sig_names = [t for t in cell_txts if t not in dest_refs and len(t[2]) >= 2 and not re.fullmatch(r"\d+", t[2])]
+
+            for dx, dy, dref, _ in dest_refs:
+                col_idx = max(1, min(12, int(round((dx - (hx - 240.0)) / 40.0)) + 1))
+                row_idx = max(1, min(6, int(round((hy - 41.0 - dy) / 14.0)) + 1))
+                flf_term = f"{board_id}{col_idx:02d}-{row_idx:02d}"
+                sig = min(sig_names, key=lambda s: abs(s[0] - dx) + abs(s[1] - (dy + 7.0)), default=None)
+                sig_lbl = sig[2] if sig and abs(sig[1] - (dy + 7.0)) < 5.0 else ""
+
+                rack_code, bcol, brow = dref.split("-")
+                dst_cab = _resolve_design_cabinet(project, rack_code)
+                _add_net(flf, flf_term, dst_cab, f"{bcol}-{int(brow):02d}",
+                         "signal", 1.0, 4, shielded=True,
+                         note=f"分线柜室内净线 {sig_lbl} ({hname})".strip(), sub_cls="indoor_clean")
+
+        res.file_stats.append({"path": str(path), "name": fname, "count": len(res.nets)})
+        return res
+
+    # 4) LDD32：组合柜间电源端子配线图（右侧母线矩阵 W22 接入点 -> 柜间电源环连）
+    if "电源零层端子" in all_joined:
+        rack_cols = [t for t in texts if 940 <= t[0] <= 1090 and 265 <= t[1] <= 275
+                     and re.fullmatch(r"(1[1-4]|2[1-4]|3[1-3]|M[12]|ZY[12]|JK)", t[2])]
+        term_rows = [t for t in texts if 920 <= t[0] <= 935 and 10 <= t[1] <= 270
+                     and re.match(r"^D\d+-\d+$", t[2])]
+        pwr_names = [t for t in texts if 885 <= t[0] <= 905 and 10 <= t[1] <= 270]
+        dots = []
+        for e in msp.query("INSERT"):
+            ix, iy = float(e.dxf.insert.x), float(e.dxf.insert.y)
+            if 940 <= ix <= 1090 and 10 <= iy <= 270:
+                dots.append((ix, iy))
+
+        for tx, ty, tkey, _ in term_rows:
+            matched_cabs = []
+            for rx, _, rcode, _ in sorted(rack_cols, key=lambda item: item[0]):
+                if any(abs(dx - rx) <= 4.5 and abs(dy - ty) <= 2.2 for dx, dy in dots):
+                    cab = _resolve_design_cabinet(project, rcode)
+                    if cab and cab not in matched_cabs:
+                        matched_cabs.append(cab)
+            if len(matched_cabs) >= 2:
+                pname_t = min(pwr_names, key=lambda p: abs(p[1] - (ty - 1.5)), default=None)
+                pname = pname_t[2] if pname_t and abs(pname_t[1] - (ty - 1.5)) < 4.0 else tkey
+                sub = "power_dc" if pname in ("KZ", "KF") else "power_ac"
+                for a, b in zip(matched_cabs, matched_cabs[1:]):
+                    _add_net(a, tkey, b, tkey, "power", 2.5, 2,
+                             note=f"电源环连 {pname}", kind="ring", sub_cls=sub)
+
+        res.file_stats.append({"path": str(path), "name": fname, "count": len(res.nets)})
+        return res
+
+    # 5) LDD33：电源屏及电源电缆配线图（电缆规格 20XV-2X16 + 零层端子 D1-1..D9-3）
+    cable_specs = [t for t in texts if re.search(r"\d+XV-\d+[Xx×]\d+(?:\.\d+)?", t[2], re.I)]
+    if cable_specs:
+        dyp_cabs = _cabs_by_prefix(project, ("DYP-",))
+        src_dyp = dyp_cabs[0] if dyp_cabs else None
+        term_items = [t for t in texts if re.match(r"^D\d+-\d+$", t[2])]
+        rack_hints = [t for t in texts if re.match(r"^\(.*架.*\)|^\(.*柜.*\)$", t[2])]
+
+        for cx, cy, cspec, _ in cable_specs:
+            m_sp = re.search(r"(\d+)[Xx×](\d+(?:\.\d+)?)", cspec)
+            cores = int(m_sp.group(1)) if m_sp else 2
+            core_mm2 = float(m_sp.group(2)) if m_sp else 4.0
+            near_terms = [t for t in term_items if abs(t[1] - cy) <= 6.0 and abs(t[0] - cx) <= 75.0]
+            if not near_terms or not src_dyp:
+                continue
+            tx, ty, tkey, _ = min(near_terms, key=lambda t: abs(t[0] - cx) + abs(t[1] - cy))
+            hint = min(rack_hints, key=lambda h: abs(h[1] - ty) + abs(h[0] - tx), default=None)
+            htxt = hint[2] if hint and abs(hint[1] - ty) <= 6.0 else ""
+            if "电码" in htxt:
+                dst_cab = _resolve_design_cabinet(project, "M1")
+            elif "轨道" in htxt:
+                dst_cab = _resolve_design_cabinet(project, "ZY1")
+            else:
+                dst_cab = _resolve_design_cabinet(project, "11")
+            _add_net(src_dyp, tkey, dst_cab, tkey, "power", core_mm2, cores,
+                     note=f"电源屏馈线 {cspec} {htxt}".strip(), sub_cls="power_ac")
+
+        res.file_stats.append({"path": str(path), "name": fname, "count": len(res.nets)})
+        return res
+
+    # 6) LDD34：组合侧面配线图（12 张组合架侧面分表中的跨柜去向）
+    sheet_hdrs = sorted([t for t in texts if "组合侧面配线图" in t[2]], key=lambda i: (-round(i[1], -1), i[0]))
+    if sheet_hdrs:
+        zhg_cabs = _cabs_by_prefix(project, ("ZHG-",))
+        cross_refs = [t for t in texts if re.match(
+            r"^(F\d+-\d+-\d+|JKD-\d+-\d+|(1[1-4]|2[1-4]|3[1-4]|M[12]|ZY[12])-\d{3}-\d{1,2})$", t[2]
+        )]
+        for rx, ry, rref, _ in cross_refs:
+            owner_idx = 0
+            best_d = float("inf")
+            for idx, (hx, hy, _, _) in enumerate(sheet_hdrs):
+                if (hx - 950 <= rx <= hx + 180) and (hy - 20 <= ry <= hy + 340):
+                    d = abs(hx - rx) + abs(hy - ry)
+                    if d < best_d:
+                        best_d = d
+                        owner_idx = idx
+            src_zhg = zhg_cabs[owner_idx % len(zhg_cabs)] if zhg_cabs else None
+            hx, hy, _, _ = sheet_hdrs[owner_idx]
+            rel_x = max(0.0, min(900.0, rx - (hx - 900.0)))
+            rel_y = max(0.0, min(300.0, (hy + 320.0) - ry))
+            board_id = max(1, min(10, int(rel_y // 30) + 1))
+            col_id = max(1, min(6, int((rel_x % 150) // 25) + 1))
+            row_id = max(1, min(18, int((rel_y % 30) // 1.6) + 1))
+            src_term = f"{board_id}{col_id:02d}-{row_id:02d}"
+
+            if rref.startswith("F1-"):
+                _, bcol, brow = rref.split("-")
+                dst_cab = _resolve_design_cabinet(project, "F1")
+                _add_net(src_zhg, src_term, dst_cab, f"{bcol}-{int(brow):02d}",
+                         "signal", 1.0, 4, shielded=True, note=f"组合侧面->分线柜 {rref}", sub_cls="indoor_clean")
+            elif rref.startswith("JKD-"):
+                _, blk_s, pin_s = rref.split("-")
+                blk_n, pin_n = int(blk_s), int(pin_s)
+                dst_cab = _resolve_design_cabinet(project, "JKD-1001" if blk_n >= 1000 else "JKD-901")
+                sc = 1 if pin_n <= 18 else 2
+                rw = pin_n if pin_n <= 18 else (pin_n - 18)
+                _add_net(src_zhg, src_term, dst_cab, f"{blk_n % 100}{sc:02d}-{rw:02d}",
+                         "signal", 1.0, 2, note=f"组合侧面->接口柜 {rref}", sub_cls="indoor_clean")
+            else:
+                rack_code, bcol, brow = rref.split("-")
+                dst_cab = _resolve_design_cabinet(project, rack_code)
+                _add_net(src_zhg, src_term, dst_cab, f"{bcol}-{int(brow):02d}",
+                         "signal", 1.0, 2, note=f"组合架间配线 {rref}", sub_cls="indoor_clean")
+
+        res.file_stats.append({"path": str(path), "name": fname, "count": len(res.nets)})
+        return res
+
+    res.issues.append(f"{fname}：未识别到 SIG-WIRE 连线或已知设计院配线表结构")
+    res.file_stats.append({"path": str(path), "name": fname, "count": 0})
+    return res
+
+
 # ---------------------------------------------------------------- 电路图 DXF
 
 def read_circuit_dxf(path: str | Path, project: Project,
@@ -367,6 +639,8 @@ def read_circuit_dxf(path: str | Path, project: Project,
         res.nets.append(Net(id=idgen.next("signal"), src_cab=sc.id, src_term=st.key,
                             dst_cab=dc.id, dst_term=dt.key, cls="signal",
                             note="来自电路图 DXF", source_file=Path(path).name))
+    if not wire_ents and not res.nets:
+        return _parse_cad_wiring_tables(doc, path, project)
     res.file_stats.append({"path": str(path), "name": Path(path).name, "count": len(res.nets)})
     return res
 
