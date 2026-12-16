@@ -1,4 +1,4 @@
-"""命令行入口：demo / build / serve。"""
+"""命令行入口：demo / build / serve（支持单份与多份配线表合并输入）。"""
 from __future__ import annotations
 
 import argparse
@@ -7,10 +7,11 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Sequence
 
 from .dxfio import export_layout_dxf, load_type_defaults, read_layout_dxf
 from .model import Project, load_project
-from .netlist import (NetlistResult, generate_sample, read_circuit_dxf, read_excel_netlist)
+from .netlist import NetlistResult, load_netlists
 from .outputs import (state_dict, write_dxf_overlay, write_html, write_png, write_rules_sheet,
                       write_svg, write_xlsx_boards, write_xlsx_bom, write_xlsx_terminal_table,
                       write_xlsx_violations)
@@ -41,24 +42,22 @@ def load_project_any(source: str | Path, layout_json: str | Path | None = None) 
     return load_project(source)
 
 
-def build(layout: str | Path, nets_source: str, rules_path: str | Path,
-          out_dir: str | Path, png: bool = True) -> BuildResult:
+def build(
+    layout: str | Path,
+    nets_source: str | Path | Sequence[str | Path],
+    rules_path: str | Path,
+    out_dir: str | Path,
+    png: bool = True,
+) -> BuildResult:
+    """执行完整布线构建流程；nets_source 兼容单文件路径、'sample' 或多文件列表。"""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
     project = load_project_any(layout)
 
-    if nets_source == "sample":
-        project.nets = generate_sample(project)
-        netlist = NetlistResult(nets=project.nets, issues=[], source="sample")
-    elif Path(nets_source).suffix.lower() in (".xlsx", ".xlsm"):
-        netlist = read_excel_netlist(nets_source, project)
-        project.nets = netlist.nets
-    elif Path(nets_source).suffix.lower() == ".dxf":
-        netlist = read_circuit_dxf(nets_source, project)
-        project.nets = netlist.nets
-    else:
-        raise SystemExit(f"不支持的网表格式：{nets_source}")
+    # 统一加载与合并去重（自动过滤同柜跳线、跨表重复连线与重号冲突）
+    netlist = load_netlists(nets_source, project)
+    project.nets = netlist.nets
 
     graph = build_graph(project)
     routes, graph = route_all(project, graph)
@@ -143,8 +142,9 @@ def main(argv: list[str] | None = None) -> int:
 
     b = sub.add_parser("build", help="用指定输入跑一遍")
     b.add_argument("--layout", default=str(ROOT / "data" / "layout.json"),
-                   help="布置图：data/layout.json 或 .dxf（需带 XDATA 约定）")
-    b.add_argument("--nets", default="sample", help="网表：sample / .xlsx 配线表 / .dxf 电路图")
+                   help="布置图：data/layout.json 或 .dxf")
+    b.add_argument("--nets", nargs="+", default=["sample"],
+                   help="网表：sample 或一个/多个 .xlsx/.dxf 配线文件")
     b.add_argument("--rules", default=str(ROOT / "data" / "rules.json"))
     b.add_argument("--out", default=str(ROOT / "out"))
 
@@ -155,7 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("serve", help="启动本地 Web 界面")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--layout", default=str(ROOT / "data" / "layout.json"))
-    s.add_argument("--nets", default=str(ROOT / "data" / "samples" / "配线表-示例.xlsx"))
+    s.add_argument("--nets", nargs="+", default=[str(ROOT / "data" / "samples" / "配线表-示例.xlsx")],
+                   help="一个或多个配线表路径（.xlsx / .dxf）")
     s.add_argument("--rules", default=str(ROOT / "data" / "rules.json"))
     s.add_argument("--out", default=str(ROOT / "out"))
 
@@ -172,7 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "build":
-        res = build(args.layout, args.nets, args.rules, args.out)
+        nets_arg = args.nets[0] if len(args.nets) == 1 else args.nets
+        res = build(args.layout, nets_arg, args.rules, args.out)
         print_report(res)
         return 0
 
@@ -184,10 +186,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "serve":
         from .server import serve
 
-        if not Path(args.nets).exists():
+        nets_list = list(args.nets)
+        if len(nets_list) == 1 and nets_list[0].lower() != "sample" and not Path(nets_list[0]).exists():
             made = make_demo(DATA / "layout.json", Path(args.out).parent / "data" / "samples")
-            args.nets = str(made["netlist_xlsx"])
-        serve(layout=args.layout, nets=args.nets, rules=args.rules, out=args.out, port=args.port)
+            nets_list = [str(made["netlist_xlsx"])]
+        nets_arg = nets_list[0] if len(nets_list) == 1 else nets_list
+        serve(layout=args.layout, nets=nets_arg, rules=args.rules, out=args.out, port=args.port)
         return 0
     return 1
 

@@ -948,32 +948,85 @@ async function openRulesModal(){
 }
 el("btnRules").onclick=()=>openRulesModal();
 
-function openUploadModal(){
-  const upHtml=`<p>上传新的机房布置图或配线表后，系统将自动校验格式并重新计算布线结果；解析失败会自动回滚到当前有效输入。</p>
-    <div style="display:flex;flex-direction:column;gap:12px;max-width:480px;margin-top:10px">
+function renderLoadedInputsHtml(inp){
+  const layoutName=(inp&&inp.layout)||"—";
+  const list=(inp&&inp.nets_files)||[];
+  const rows=list.length?list.map(it=>`
+    <tr>
+      <td><code>${aiEscape(it.name)}</code></td>
+      <td style="width:76px;text-align:right">${it.count||0} 根</td>
+      <td style="width:72px;text-align:center">
+        <button style="padding:2px 8px;font-size:11px;color:#c92a2a;border-color:#ffc9c9"
+          ${list.length<=1?'disabled title="至少需保留 1 份配线表"':''}
+          onclick="removeNetFile('${aiEscape(it.id)}')">移除</button>
+      </td>
+    </tr>`).join("")
+    :'<tr><td colspan="3" style="color:#868e96">暂无配线表</td></tr>';
+  return `<div style="margin-top:16px;padding-top:12px;border-top:1px solid #dee2e6">
+    <h4 style="margin:0 0 6px">当前已加载工程输入</h4>
+    <div style="font-size:12px;margin-bottom:8px"><b>机房布置图：</b><code>${aiEscape(layoutName)}</code></div>
+    <table><thead><tr><th>已加载配线表（共 ${list.length} 份，自动合并去重）</th><th style="text-align:right">有效线缆</th><th style="text-align:center">操作</th></tr></thead>
+    <tbody>${rows}</tbody></table>
+  </div>`;
+}
+
+function syncUploadKindUI(){
+  const kind=el("upKind")?el("upKind").value:"nets";
+  const fileEl=el("upFile");
+  const modeWrap=el("upModeWrap");
+  if(!fileEl)return;
+  if(kind==="nets"){
+    fileEl.multiple=true;
+    fileEl.accept=".xlsx,.xlsm,.dxf";
+    if(modeWrap)modeWrap.style.display="block";
+  }else{
+    fileEl.multiple=false;
+    fileEl.accept=".json,.dxf";
+    if(modeWrap)modeWrap.style.display="none";
+  }
+  fileEl.value="";
+}
+
+async function openUploadModal(){
+  let inp=(STATE&&STATE.inputs)||null;
+  try{inp=await fetch("/api/inputs").then(r=>r.json());}catch(_){}
+  const upHtml=`<p>支持一次上传多份配线表并自动合并去重（过滤同柜跳线、跨表重复连线与重号冲突）；解析失败会自动回滚到当前有效输入。</p>
+    <div style="display:flex;flex-direction:column;gap:11px;max-width:540px;margin-top:10px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">1. 选择输入类型</label>
-        <select id="upKind" style="width:100%;padding:6px 8px;border:1px solid #ced4da;border-radius:6px;font-size:12px">
-          <option value="nets">线缆配线网表（.xlsx / 电路图 .dxf）</option>
-          <option value="layout">机房平面布置（layout.json / 语义平面图 .dxf）</option>
+        <select id="upKind" onchange="syncUploadKindUI()" style="width:100%;padding:6px 8px;border:1px solid #ced4da;border-radius:6px;font-size:12px">
+          <option value="nets">线缆配线网表（支持多选 .xlsx / .xlsm / 电路图 .dxf）</option>
+          <option value="layout">机房平面布置（单文件 layout.json / 平面图 .dxf）</option>
         </select></div>
-      <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">2. 选择本地文件（最大 20MB）</label>
-        <input id="upFile" type="file" accept=".xlsx,.dxf,.json" style="font-size:12px" /></div>
+      <div id="upModeWrap"><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">2. 配线表合并模式</label>
+        <div style="display:flex;gap:14px;font-size:12px">
+          <label style="cursor:pointer"><input type="radio" name="upMode" value="append" checked /> 追加到当前配线（合并去重）</label>
+          <label style="cursor:pointer"><input type="radio" name="upMode" value="replace" /> 清空并替换当前配线</label>
+        </div></div>
+      <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">3. 选择本地文件（单文件最大 20MB）</label>
+        <input id="upFile" type="file" multiple accept=".xlsx,.xlsm,.dxf" style="font-size:12px" /></div>
       <div style="display:flex;align-items:center;gap:10px">
         <button class="primary" id="btnDoUpload" onclick="doUploadFile()">上传并重新计算</button>
         <span id="upMsg" style="font-size:12px;color:#495057"></span>
       </div>
-    </div>`;
-  openModal("上传工程输入文件",[{name:"动态上传",html:upHtml}]);
+    </div>
+    <div id="upLoadedBox">${renderLoadedInputsHtml(inp)}</div>`;
+  openModal("上传与管理工程输入文件",[{name:"多文件上传",html:upHtml}]);
+  syncUploadKindUI();
 }
+
 async function doUploadFile(){
-  const f=el("upFile")&&el("upFile").files&&el("upFile").files[0];
+  const files=el("upFile")&&el("upFile").files?Array.from(el("upFile").files):[];
   const msg=el("upMsg"),btn=el("btnDoUpload");
-  if(!f){msg.textContent="请先选择文件";return;}
-  btn.disabled=true;msg.textContent="正在上传并计算…";
+  if(!files.length){msg.style.color="#c92a2a";msg.textContent="请先选择至少 1 个文件";return;}
+  const kind=el("upKind").value;
+  const modeEl=document.querySelector('input[name="upMode"]:checked');
+  const mode=modeEl?modeEl.value:"replace";
+  btn.disabled=true;msg.style.color="#495057";msg.textContent=`正在上传 ${files.length} 个文件并计算…`;
   try{
     const fd=new FormData();
-    fd.append("kind",el("upKind").value);
-    fd.append("file",f);
+    fd.append("kind",kind);
+    fd.append("mode",mode);
+    for(const f of files)fd.append("files",f);
     const resp=await fetch("/api/upload",{method:"POST",body:fd});
     const j=await resp.json();
     if(!resp.ok||j.error||j.detail){
@@ -981,7 +1034,11 @@ async function doUploadFile(){
       msg.textContent="失败："+(j.detail||j.error||resp.statusText);
     }else{
       render(j);
-      closeModal();
+      const box=el("upLoadedBox");
+      if(box&&j.inputs)box.innerHTML=renderLoadedInputsHtml(j.inputs);
+      el("upFile").value="";
+      msg.style.color="#2f9e44";
+      msg.textContent=`已成功加载 ${files.length} 个文件并完成重算`;
       const t=el("toast");t.textContent="上传成功并已完成重算";t.classList.add("show");
       setTimeout(()=>t.classList.remove("show"),1500);
     }
@@ -989,6 +1046,25 @@ async function doUploadFile(){
     msg.style.color="#c92a2a";msg.textContent="网络异常："+err;
   }finally{
     btn.disabled=false;
+  }
+}
+
+async function removeNetFile(fileId){
+  const msg=el("upMsg");
+  if(msg){msg.style.color="#495057";msg.textContent="正在移除并重算…";}
+  try{
+    const resp=await fetch(`/api/inputs/nets/${encodeURIComponent(fileId)}`,{method:"DELETE"});
+    const j=await resp.json();
+    if(!resp.ok||j.error||j.detail){
+      if(msg){msg.style.color="#c92a2a";msg.textContent="移除失败："+(j.detail||j.error||resp.statusText);}
+    }else{
+      render(j);
+      const box=el("upLoadedBox");
+      if(box&&j.inputs)box.innerHTML=renderLoadedInputsHtml(j.inputs);
+      if(msg){msg.style.color="#2f9e44";msg.textContent="已移除该配线表并完成重算";}
+    }
+  }catch(err){
+    if(msg){msg.style.color="#c92a2a";msg.textContent="网络异常："+err;}
   }
 }
 el("btnUpload").onclick=()=>openUploadModal();

@@ -357,6 +357,7 @@ class Net:
     cable_group: str = ""        # 多芯电缆/四线组归属编号（如 "CAB-ZPW-01"），用于 R18 同缆防串音校验
     inner_shielded: bool = False  # 是否采用内屏蔽数字信号电缆（如 SPTYWPL23）
     redundancy_group: str = ""   # 主备冗余组编号（如 "TCC-AB-01"），用于 R20 共路径风险校验
+    source_file: str = ""        # 来源配线文件名（多文件合并时用于溯源定位）
 
     @property
     def effective_sub_cls(self) -> str:

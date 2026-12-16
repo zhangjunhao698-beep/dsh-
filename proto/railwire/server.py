@@ -1,12 +1,13 @@
-"""本地 Web 服务（FastAPI + Uvicorn 企业级重构版）。
+"""本地 Web 服务（FastAPI + Uvicorn 企业级重构版 · 支持多配线表上传与合并管理）。
 
-核心升级：
-1. 全面迁移至 FastAPI，提供 Pydantic 强类型入参校验与自动 OpenAPI 文档（/docs）。
-2. 新增 POST /api/ai/chat/stream（SSE 流式对话），实时推送工具执行进度、逐字正文与审批卡片，支持客户端断开感知。
-3. 审批联动重算：POST /api/ai/approve 在批准修改规则后自动触发重新计算，消除 rules.json 与 state.json 脏状态。
-4. 同步计算安全隔离：所有重计算与文件 IO 均在线程池中运行（def / asyncio.to_thread），绝不阻塞事件循环。
-5. 新增 POST /api/upload（动态上传布置图/配线表并重算）与 GET /api/audit/rules（规则变更签认审计留痕）。
-6. 结构化滚动日志（logs/railwire.log）+ 全局异常脱敏 + request_id 追踪；保留 serve() 签名实现 CLI 零改动兼容。
+核心特性：
+1. 全面采用 FastAPI + Pydantic 强类型入参校验 + 自动 OpenAPI 文档（/docs）。
+2. 支持多份配线表合并管理：
+   - POST /api/upload：支持一次上传多份 .xlsx/.xlsm/.dxf，支持 append（追加合并去重）与 replace（清空替换）；
+   - GET  /api/inputs：查询当前布置图与已加载的所有配线表清单及各自解析线数；
+   - DELETE /api/inputs/nets/{file_id}：单独移除某份配线表并自动重算。
+3. SSE 流式 AI 对话（/api/ai/chat/stream）+ 审批联动重算（/api/ai/approve）+ 审计留痕（/api/audit/rules）。
+4. 同步计算安全隔离、滚动日志（logs/railwire.log）、全局异常脱敏与 CLI 零改动兼容。
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import uuid
 from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -33,7 +34,7 @@ from .cli import DATA, ROOT, build
 WEB = ROOT / "web"
 LOG_DIR = ROOT / "logs"
 STATE_LOCK = threading.Lock()
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20 MB
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 单文件最大 20 MB
 
 
 # ---------------------------------------------------------
@@ -66,17 +67,46 @@ logger = _setup_logging()
 
 
 # ---------------------------------------------------------
-# 2. 工程状态管理器
+# 2. 工程状态管理器（支持多份配线表清单）
 # ---------------------------------------------------------
+def _make_net_entry(path: str | Path, display_name: str | None = None) -> dict[str, Any]:
+    s = str(path)
+    if s.strip().lower() == "sample":
+        name = display_name or "示例网表(sample)"
+    else:
+        name = display_name or Path(s).name
+    return {
+        "id": uuid.uuid4().hex[:8],
+        "name": name,
+        "path": s,
+        "count": 0,
+    }
+
+
 class AppState:
-    def __init__(self, layout: str, nets: str, rules: str, out: str):
+    def __init__(
+        self,
+        layout: str,
+        nets: str | Sequence[str],
+        rules: str,
+        out: str,
+    ):
         self.layout = str(layout)
-        self.nets = str(nets)
+        self.layout_name = Path(layout).name
+        if isinstance(nets, (str, Path)):
+            self.nets_files: list[dict[str, Any]] = [_make_net_entry(nets)]
+        else:
+            self.nets_files = [_make_net_entry(p) for p in nets] or [_make_net_entry("sample")]
         self.rules = str(rules)
         self.out = str(out)
         self.payload: dict[str, Any] | None = None
         self.error: str | None = None
         self.files: dict[str, str] = {}
+
+    @property
+    def nets(self) -> str:
+        """向后兼容属性：返回主配线路径或摘要。"""
+        return self.nets_files[0]["path"] if self.nets_files else "sample"
 
     @property
     def state_json_path(self) -> Path:
@@ -86,25 +116,47 @@ class AppState:
     def audit_log_path(self) -> Path:
         return Path(self.out) / "rule_audit.jsonl"
 
+    def inputs_summary(self) -> dict[str, Any]:
+        nf = [
+            {"id": f["id"], "name": f["name"], "count": int(f.get("count", 0))}
+            for f in self.nets_files
+        ]
+        if not nf:
+            nets_label = "未加载配线表"
+        elif len(nf) == 1:
+            nets_label = nf[0]["name"]
+        else:
+            nets_label = f"{len(nf)}份配线表（{nf[0]['name']} 等）"
+        return {
+            "layout": self.layout_name,
+            "nets": nets_label,
+            "nets_files": nf,
+        }
+
     def rebuild(self) -> dict[str, Any]:
         with STATE_LOCK:
             t0 = time.perf_counter()
             try:
-                res = build(self.layout, self.nets, self.rules, self.out)
+                sources = [f["path"] for f in self.nets_files]
+                res = build(self.layout, sources, self.rules, self.out)
+
+                # 回填每份配线表实际并入的有效线缆数量
+                stats_list = getattr(res.netlist, "file_stats", []) or []
+                for idx, entry in enumerate(self.nets_files):
+                    if idx < len(stats_list):
+                        entry["count"] = int(stats_list[idx].get("count", 0))
+
                 payload = json.loads(self.state_json_path.read_text(encoding="utf-8"))
                 payload["links"] = {k: f"/download/{Path(p).name}" for k, p in res.files.items()}
-                payload["inputs"] = {
-                    "layout": Path(self.layout).name,
-                    "nets": Path(self.nets).name,
-                }
+                payload["inputs"] = self.inputs_summary()
                 self.payload = payload
                 self.files = dict(res.files)
                 self.error = None
                 logger.info(
                     "布线计算完成（%.2fs）：layout=%s, nets=%s, routed=%s/%s",
                     time.perf_counter() - t0,
-                    Path(self.layout).name,
-                    Path(self.nets).name,
+                    self.layout_name,
+                    payload["inputs"]["nets"],
                     payload.get("stats", {}).get("routed"),
                     payload.get("stats", {}).get("nets"),
                 )
@@ -138,7 +190,7 @@ class ApproveRequest(BaseModel):
 # ---------------------------------------------------------
 # 4. FastAPI 应用工厂
 # ---------------------------------------------------------
-def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
+def create_app(layout: str, nets: str | Sequence[str], rules: str, out: str) -> FastAPI:
     app_state = AppState(layout, nets, rules, out)
 
     @asynccontextmanager
@@ -147,7 +199,6 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
         try:
             await asyncio.to_thread(app_state.rebuild)
         except Exception:
-            # 启动期允许带错误状态起服，便于在网页端查看和修复
             pass
         yield
         try:
@@ -159,11 +210,10 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
 
     app = FastAPI(
         title="铁路电务机械室自动布线系统（railwire）",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
     )
 
-    # 限制本机来源跨域，便于前后端分离开发
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -177,7 +227,6 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
         allow_headers=["*"],
     )
 
-    # 请求追踪中间件（request_id + 耗时日志）
     @app.middleware("http")
     async def request_logging_middleware(request: Request, call_next):
         req_id = uuid.uuid4().hex[:10]
@@ -197,7 +246,6 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
             )
         return response
 
-    # 全局异常脱敏（不向客户端暴露原始堆栈）
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):
         req_id = getattr(request.state, "request_id", "unknown")
@@ -250,10 +298,39 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
         ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
         return FileResponse(f, media_type=ctype, filename=f.name)
 
-    # ---------------- 工程状态与重算 ----------------
+    # ---------------- 工程状态、输入清单与多文件上传 ----------------
     @app.get("/api/health")
     def api_health():
         return {"ok": app_state.error is None, "error": app_state.error}
+
+    @app.get("/api/inputs")
+    def api_inputs():
+        """返回当前已加载的布置图与所有配线表文件清单（含各表解析线缆数）。"""
+        return JSONResponse(
+            content=app_state.inputs_summary(),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.delete("/api/inputs/nets/{file_id}")
+    async def api_delete_net_file(file_id: str):
+        """从当前工程中移除指定的一份配线表并自动重算。"""
+        target = next((f for f in app_state.nets_files if f["id"] == file_id), None)
+        if target is None:
+            raise HTTPException(status_code=404, detail="未找到指定的配线文件")
+        if len(app_state.nets_files) <= 1:
+            raise HTTPException(
+                status_code=400,
+                detail="至少需保留 1 份配线表；如需整体更换，请使用「清空并替换」模式上传",
+            )
+
+        prev_nets = [dict(f) for f in app_state.nets_files]
+        app_state.nets_files = [f for f in app_state.nets_files if f["id"] != file_id]
+        try:
+            payload = await asyncio.to_thread(app_state.rebuild)
+            return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+        except Exception as e:
+            app_state.nets_files = prev_nets
+            raise HTTPException(status_code=400, detail=f"移除后重算失败，已恢复：{e}")
 
     @app.get("/api/state")
     def api_state():
@@ -299,52 +376,67 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
     @app.post("/api/upload")
     async def api_upload(
         kind: Literal["layout", "nets"] = Form(...),
-        file: UploadFile = File(...),
+        mode: Literal["append", "replace"] = Form("replace"),
+        files: list[UploadFile] | None = File(None),
+        file: UploadFile | None = File(None),
     ):
-        """动态上传新的机房布置图（.json/.dxf）或配线表（.xlsx/.dxf），校验后自动重算。"""
-        orig_name = file.filename or ""
-        ext = Path(orig_name).suffix.lower()
-        allowed = {".json", ".dxf"} if kind == "layout" else {".xlsx", ".dxf"}
-        if ext not in allowed:
-            raise HTTPException(
-                status_code=400,
-                detail=f"不支持的文件类型 {ext or '未知'}，允许：{', '.join(sorted(allowed))}",
-            )
+        """动态上传机房布置图（单文件）或配线表（支持多文件 + append/replace 模式），校验后自动重算。"""
+        uploaded: list[UploadFile] = []
+        if files:
+            uploaded.extend(files)
+        if file is not None:
+            uploaded.append(file)
+        if not uploaded:
+            raise HTTPException(status_code=400, detail="请至少选择 1 个上传文件")
 
-        raw = await file.read()
-        if not raw:
-            raise HTTPException(status_code=400, detail="上传文件为空")
-        if len(raw) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="文件超过 20MB 大小限制")
-
+        allowed = {".json", ".dxf"} if kind == "layout" else {".xlsx", ".xlsm", ".dxf"}
         upload_dir = Path(app_state.out) / "uploads"
         upload_dir.mkdir(parents=True, exist_ok=True)
-        # 使用安全规范文件名落盘，彻底杜绝路径穿越
-        safe_target = upload_dir / f"{kind}_{uuid.uuid4().hex[:8]}{ext}"
-        safe_target.write_bytes(raw)
 
-        prev_layout, prev_nets = app_state.layout, app_state.nets
+        saved_entries: list[dict[str, Any]] = []
+        for uf in uploaded:
+            orig_name = Path(uf.filename or "").name
+            ext = Path(orig_name).suffix.lower()
+            if ext not in allowed:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"文件「{orig_name}」类型 {ext or '未知'} 不支持，允许：{', '.join(sorted(allowed))}",
+                )
+            raw = await uf.read()
+            if not raw:
+                raise HTTPException(status_code=400, detail=f"文件「{orig_name}」为空")
+            if len(raw) > MAX_UPLOAD_BYTES:
+                raise HTTPException(status_code=413, detail=f"文件「{orig_name}」超过 20MB 大小限制")
+
+            safe_target = upload_dir / f"{kind}_{uuid.uuid4().hex[:8]}{ext}"
+            safe_target.write_bytes(raw)
+            saved_entries.append(_make_net_entry(safe_target, display_name=orig_name))
+
+        prev_layout, prev_layout_name = app_state.layout, app_state.layout_name
+        prev_nets = [dict(f) for f in app_state.nets_files]
+
         if kind == "layout":
-            app_state.layout = str(safe_target)
+            first = saved_entries[0]
+            app_state.layout = first["path"]
+            app_state.layout_name = first["name"]
         else:
-            app_state.nets = str(safe_target)
+            if mode == "append":
+                app_state.nets_files = prev_nets + saved_entries
+            else:
+                app_state.nets_files = saved_entries
 
         try:
             payload = await asyncio.to_thread(app_state.rebuild)
-            payload["inputs"] = {
-                "layout": orig_name if kind == "layout" else Path(app_state.layout).name,
-                "nets": orig_name if kind == "nets" else Path(app_state.nets).name,
-            }
             return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
         except Exception as e:
-            # 失败时回滚到上一个有效输入，防止界面瘫痪
-            app_state.layout, app_state.nets = prev_layout, prev_nets
+            # 失败时完整回滚到上一个有效状态
+            app_state.layout, app_state.layout_name = prev_layout, prev_layout_name
+            app_state.nets_files = prev_nets
             raise HTTPException(status_code=400, detail=f"解析或布线失败，已恢复原输入：{e}")
 
     # ---------------- AI 助手接口（SSE 流式 + 同步兼容 + 审批联动重算） ----------------
     @app.post("/api/ai/chat/stream")
     async def api_ai_chat_stream(req: ChatRequest, request: Request):
-        """SSE 流式对话接口：推送 status / token / approval / error / done 事件。"""
         from .agent import stream_chat_with_agent
 
         loop = asyncio.get_running_loop()
@@ -381,7 +473,6 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
                     try:
                         item = await asyncio.wait_for(queue.get(), timeout=0.5)
                     except asyncio.TimeoutError:
-                        # 心跳注释帧，防止代理超时断开
                         yield ": keep-alive\n\n"
                         continue
                     if item is None:
@@ -403,9 +494,8 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
 
     @app.post("/api/ai/chat")
     def api_ai_chat(req: ChatRequest):
-        """同步 JSON 对话接口（向后兼容）。"""
         from .agent import chat_with_agent
-        res = chat_with_agent(
+        return chat_with_agent(
             message=req.message.strip(),
             thread_id=req.thread_id,
             state_json_path=app_state.state_json_path,
@@ -413,11 +503,9 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
             only_mandatory_ab=req.only_mandatory_ab,
             operator=req.operator,
         )
-        return res
 
     @app.post("/api/ai/approve")
     def api_ai_approve(req: ApproveRequest):
-        """恢复人工审批；若批准且规则已变更，默认自动联动重算并返回最新 state。"""
         from .agent import resume_approval
         res = resume_approval(
             thread_id=req.thread_id,
@@ -446,12 +534,13 @@ def create_app(layout: str, nets: str, rules: str, out: str) -> FastAPI:
     return app
 
 
-def serve(layout: str, nets: str, rules: str, out: str, port: int = 8765) -> None:
-    """保留原有 CLI 调用签名，底层切换为 Uvicorn 托管 FastAPI。"""
+def serve(layout: str, nets: str | Sequence[str], rules: str, out: str, port: int = 8765) -> None:
+    """保留原有 CLI 调用签名，底层支持单份或多份配线表启动。"""
     app = create_app(layout, nets, rules, out)
     url = f"http://127.0.0.1:{port}/"
+    nets_disp = Path(nets).name if isinstance(nets, (str, Path)) else f"{len(nets)}份配线表"
     print(f"本地界面已启动（FastAPI）：{url}")
     print(f"API 文档：{url}docs")
-    print(f"输入：{Path(layout).name} + {Path(nets).name}")
+    print(f"输入：{Path(layout).name} + {nets_disp}")
     print("按 Ctrl+C 停止")
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

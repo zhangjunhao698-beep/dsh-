@@ -21,7 +21,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .model import CLS_NAME, SUB_CLS_NAME, Net, Project, Terminal
 
@@ -83,6 +83,7 @@ class NetlistResult:
     nets: list[Net] = field(default_factory=list)
     issues: list[str] = field(default_factory=list)
     source: str = ""
+    file_stats: list[dict[str, Any]] = field(default_factory=list)
 
 
 def net_prefix(cls: str, kind: str = "normal") -> str:
@@ -252,7 +253,9 @@ def read_excel_netlist(path: str | Path, project: Project) -> NetlistResult:
             cable_group=cable_group,
             inner_shielded=inner_shielded,
             redundancy_group=redundancy_group,
+            source_file=Path(path).name,
         ))
+    res.file_stats.append({"path": str(path), "name": Path(path).name, "count": len(res.nets)})
     return res
 
 
@@ -338,7 +341,8 @@ def read_circuit_dxf(path: str | Path, project: Project,
                 continue
             res.issues.append(f"连线 {e.dxf.handle}：无 FROM/TO 标注，按最近柜体 {a}→{b} 兜底，端子需人工确认")
             res.nets.append(Net(id=idgen.next("signal"), src_cab=a, src_term=st_key,
-                                dst_cab=b, dst_term=dt_key, cls="signal", note="兜底：端子未确认"))
+                                dst_cab=b, dst_term=dt_key, cls="signal", note="兜底：端子未确认",
+                                source_file=Path(path).name))
             continue
 
         def split(ref: str) -> tuple[str, str] | None:
@@ -362,7 +366,8 @@ def read_circuit_dxf(path: str | Path, project: Project,
             continue
         res.nets.append(Net(id=idgen.next("signal"), src_cab=sc.id, src_term=st.key,
                             dst_cab=dc.id, dst_term=dt.key, cls="signal",
-                            note="来自电路图 DXF"))
+                            note="来自电路图 DXF", source_file=Path(path).name))
+    res.file_stats.append({"path": str(path), "name": Path(path).name, "count": len(res.nets)})
     return res
 
 
@@ -481,3 +486,143 @@ def generate_sample(project: Project) -> list[Net]:
                 add(cid, "D1-17", gnd.id, f"D1-{(i % 8) + 1:02d}", "ground", 4.0, 1,
                     note="屏蔽层排流线（串接至 DLE）", kind="drain", sub_cls="ground_shield")
     return nets
+
+
+# ---------------------------------------------------------------- 多配线表合并与去重
+
+def merge_netlists(
+    results: Sequence[NetlistResult],
+    *,
+    filter_intra_cabinet: bool = True,
+    deduplicate: bool = True,
+) -> NetlistResult:
+    """将多份配线表解析结果合并为统一的 NetlistResult。
+
+    处理规则：
+    1. 过滤柜内跳线（src_cab == dst_cab）：避免误传柜内配线表（如 LDD31）污染机房走线架；
+    2. 跨表重复连线去重：相同无向端子对 + 相同线类只保留首次录入的记录；
+    3. 全局线号冲突重编：不同配线表各自从 DY-001/XH-001 起编号时自动重编全局唯一 ID，
+       避免触发 R09 重号告警，并在 note 中保留原线号溯源；
+    4. 汇总各来源文件的解析线缆数（file_stats）与告警信息。
+    """
+    merged = NetlistResult(
+        source="+".join(r.source for r in results if r.source) or "merged",
+    )
+    multi = len(results) > 1
+
+    used_ids: set[str] = set()
+    seen_links: set[tuple[frozenset[tuple[str, str]], str]] = set()
+    idgen = _IdGen()
+
+    skipped_intra = 0
+    skipped_dup = 0
+    renamed_cnt = 0
+
+    for r in results:
+        src_label = r.source.split(":", 1)[-1] if ":" in r.source else (r.source or "配线表")
+        kept_from_file = 0
+
+        for msg in r.issues:
+            merged.issues.append(f"[{src_label}] {msg}" if multi else msg)
+
+        for n in r.nets:
+            # 1) 过滤柜内跳线（同一机柜内部配线不走机房走线架）
+            if filter_intra_cabinet and n.src_cab == n.dst_cab:
+                skipped_intra += 1
+                continue
+
+            # 2) 跨表重复连线去重（无向端子对 + 线类）
+            link_key = (frozenset({(n.src_cab, n.src_term), (n.dst_cab, n.dst_term)}), n.cls)
+            if deduplicate and link_key in seen_links:
+                skipped_dup += 1
+                continue
+            seen_links.add(link_key)
+
+            # 3) 全局线号去重（防 R09）
+            orig_id = n.id
+            new_id = orig_id
+            new_note = n.note
+            if new_id in used_ids:
+                while True:
+                    cand = idgen.next(n.cls, n.kind)
+                    if cand not in used_ids:
+                        new_id = cand
+                        break
+                tag = f"原线号:{orig_id}"
+                new_note = f"{new_note}（{tag}）" if new_note else tag
+                renamed_cnt += 1
+            used_ids.add(new_id)
+
+            merged.nets.append(Net(
+                id=new_id,
+                src_cab=n.src_cab, src_term=n.src_term,
+                dst_cab=n.dst_cab, dst_term=n.dst_term,
+                cls=n.cls, core_mm2=n.core_mm2, cores=n.cores,
+                shielded=n.shielded, spare_ratio=n.spare_ratio,
+                note=new_note, kind=n.kind,
+                sub_cls=n.sub_cls, carrier_freq=n.carrier_freq,
+                cable_group=n.cable_group, inner_shielded=n.inner_shielded,
+                redundancy_group=n.redundancy_group,
+                source_file=n.source_file or src_label,
+            ))
+            kept_from_file += 1
+
+        # 记录该文件实际并入的有效线缆数
+        if r.file_stats:
+            for st in r.file_stats:
+                merged.file_stats.append({**st, "count": kept_from_file})
+        else:
+            merged.file_stats.append({"path": r.source, "name": src_label, "count": kept_from_file})
+
+    if skipped_intra:
+        merged.issues.append(f"多表合并：已自动过滤 {skipped_intra} 条同柜内部跳线（不经过机房走线架）")
+    if skipped_dup:
+        merged.issues.append(f"多表合并：已自动去重 {skipped_dup} 条跨表重复连线")
+    if renamed_cnt:
+        merged.issues.append(f"多表合并：已为 {renamed_cnt} 条跨表重号分配全局唯一线号（原线号已记入备注）")
+    return merged
+
+
+def load_netlists(
+    sources: str | Path | Sequence[str | Path],
+    project: Project,
+) -> NetlistResult:
+    """统一网表加载入口：兼容单个路径、'sample' 或多文件列表（.xlsx / .xlsm / .dxf）。"""
+    if isinstance(sources, (str, Path)):
+        src_list = [sources]
+    else:
+        src_list = list(sources)
+
+    if not src_list:
+        raise ValueError("未指定任何配线网表输入")
+
+    # 单个 sample 模式保持原样返回
+    if len(src_list) == 1 and str(src_list[0]).strip().lower() == "sample":
+        nets = generate_sample(project)
+        return NetlistResult(
+            nets=nets,
+            issues=[],
+            source="sample",
+            file_stats=[{"path": "sample", "name": "示例网表(sample)", "count": len(nets)}],
+        )
+
+    results: list[NetlistResult] = []
+    for src in src_list:
+        s = str(src).strip()
+        if s.lower() == "sample":
+            nets = generate_sample(project)
+            results.append(NetlistResult(
+                nets=nets, issues=[], source="sample",
+                file_stats=[{"path": "sample", "name": "示例网表(sample)", "count": len(nets)}],
+            ))
+            continue
+        p = Path(s)
+        ext = p.suffix.lower()
+        if ext in (".xlsx", ".xlsm"):
+            results.append(read_excel_netlist(p, project))
+        elif ext == ".dxf":
+            results.append(read_circuit_dxf(p, project))
+        else:
+            raise ValueError(f"不支持的网表格式：{s}（仅支持 .xlsx / .xlsm / .dxf 或 sample）")
+
+    return merge_netlists(results)
