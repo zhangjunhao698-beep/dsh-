@@ -11,7 +11,7 @@ from typing import Sequence
 
 from .dxfio import export_layout_dxf, load_type_defaults, read_layout_dxf
 from .model import Project, load_project
-from .netlist import NetlistResult, load_netlists
+from .netlist import NetlistResult, load_netlists, write_netlist_audit_xlsx
 from .outputs import (state_dict, write_dxf_overlay, write_html, write_png, write_rules_sheet,
                       write_svg, write_xlsx_boards, write_xlsx_bom, write_xlsx_terminal_table,
                       write_xlsx_violations)
@@ -70,10 +70,11 @@ def build(
              "violations": len(violations), "severity": summarize(violations)}
 
     files: dict[str, Path] = {}
+    st_payload = state_dict(project, routes, graph, violations, netlist.issues)
+    st_payload["reconciliation"] = netlist.reconciliation
     files["state"] = out / "state.json"
-    files["state"].write_text(json.dumps(
-        state_dict(project, routes, graph, violations, netlist.issues), ensure_ascii=False, indent=2),
-        encoding="utf-8")
+    files["state"].write_text(json.dumps(st_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    files["audit_xlsx"] = write_netlist_audit_xlsx(netlist, out / "配线解析对账报告.xlsx")
     files["svg"] = write_svg(project, routes, out / "布线平面图.svg")
     files["html"] = write_html(project, routes, violations, stats, out / "校验报告.html", files["svg"])
     files["terminal_xlsx"] = write_xlsx_terminal_table(project, routes, out / "端子接线表.xlsx")
@@ -103,6 +104,10 @@ def print_report(res: BuildResult) -> None:
     print(f"校验：硬性 {sev.get('hard', 0)} · 提示 {sev.get('soft', 0)} · 建议 {sev.get('advisory', 0)}")
     for v in res.violations[:8]:
         print(f"  [{v.severity:8s}] {v.rule_id} {v.title} :: {v.detail}")
+    rec = getattr(res.netlist, "reconciliation", None) or {}
+    if rec:
+        bal_tag = "守恒" if rec.get("all_balanced") else "存在差额"
+        print(f"对账：{rec.get('formula', '')} | 完整率 {rec.get('coverage_pct', 100)}%（{bal_tag}）")
     if res.netlist.issues:
         print(f"网表告警 {len(res.netlist.issues)} 条：")
         for m in res.netlist.issues[:5]:

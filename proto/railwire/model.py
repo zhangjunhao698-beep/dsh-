@@ -464,22 +464,38 @@ class Cabinet:
             bid = str(int(m_side.group(1)))
             col = int(m_side.group(2))
             row = int(m_side.group(3))
-            if 1 <= int(bid) <= 12 and 1 <= col <= 12 and 1 <= row <= 18 and bid not in self.boards:
-                board = TerminalBoard(
-                    id=bid, kind="side", layout="12x18", rows=18, cols=12,
-                    cabinet=self.id, purpose="组合侧面端子",
-                )
-                for c in range(1, 13):
-                    for r in range(1, 19):
-                        seq = (c - 1) * 18 + (r - 1)
-                        key = f"{bid}{_fmt(c)}-{_fmt(r)}"
-                        tm = Terminal(
-                            id=f"{self.id}-{key}", key=key, cabinet=self.id, board=bid,
-                            kind="side", col=c, row=r, seq=seq, label=f"{_fmt(c)}-{_fmt(r)}",
-                        )
-                        board.terminals[tm.key] = tm
-                self.boards[bid] = board
-                self.terminals.update(board.terminals)
+            if 1 <= int(bid) <= 12 and 1 <= col <= 14 and 1 <= row <= 18:
+                max_cols = max(12, col)
+                if bid not in self.boards:
+                    board = TerminalBoard(
+                        id=bid, kind="side", layout=f"{max_cols}x18", rows=18, cols=max_cols,
+                        cabinet=self.id, purpose="组合侧面/分线端子",
+                    )
+                    for c in range(1, max_cols + 1):
+                        for r in range(1, 19):
+                            seq = (c - 1) * 18 + (r - 1)
+                            key = f"{bid}{_fmt(c)}-{_fmt(r)}"
+                            tm = Terminal(
+                                id=f"{self.id}-{key}", key=key, cabinet=self.id, board=bid,
+                                kind="side", col=c, row=r, seq=seq, label=f"{_fmt(c)}-{_fmt(r)}",
+                            )
+                            board.terminals[tm.key] = tm
+                    self.boards[bid] = board
+                    self.terminals.update(board.terminals)
+                elif col > self.boards[bid].cols:
+                    board = self.boards[bid]
+                    for c in range(board.cols + 1, col + 1):
+                        for r in range(1, 19):
+                            seq = (c - 1) * 18 + (r - 1)
+                            key = f"{bid}{_fmt(c)}-{_fmt(r)}"
+                            tm = Terminal(
+                                id=f"{self.id}-{key}", key=key, cabinet=self.id, board=bid,
+                                kind="side", col=c, row=r, seq=seq, label=f"{_fmt(c)}-{_fmt(r)}",
+                            )
+                            board.terminals[tm.key] = tm
+                            self.terminals[tm.key] = tm
+                    board.cols = col
+                    board.layout = f"{col}x18"
             return self.terminal(k)
 
         return None

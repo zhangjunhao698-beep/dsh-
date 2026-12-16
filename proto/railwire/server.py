@@ -118,7 +118,19 @@ class AppState:
 
     def inputs_summary(self) -> dict[str, Any]:
         nf = [
-            {"id": f["id"], "name": f["name"], "count": int(f.get("count", 0))}
+            {
+                "id": f["id"],
+                "name": f["name"],
+                "parser": f.get("parser", ""),
+                "candidates": int(f.get("candidates", 0)),
+                "count": int(f.get("count", 0)),
+                "filtered_intra": int(f.get("filtered_intra", 0)),
+                "deduplicated": int(f.get("deduplicated", 0)),
+                "unmatched": int(f.get("unmatched", 0)),
+                "coverage_pct": float(f.get("coverage_pct", 100.0)),
+                "balanced": bool(f.get("balanced", True)),
+                "note": f.get("note", ""),
+            }
             for f in self.nets_files
         ]
         if not nf:
@@ -140,11 +152,15 @@ class AppState:
                 sources = [f["path"] for f in self.nets_files]
                 res = build(self.layout, sources, self.rules, self.out)
 
-                # 回填每份配线表实际并入的有效线缆数量
+                # 回填每份配线表的完整性对账统计（候选数/有效入网/同柜过滤/跨表去重/未识别/完整率）
                 stats_list = getattr(res.netlist, "file_stats", []) or []
                 for idx, entry in enumerate(self.nets_files):
                     if idx < len(stats_list):
-                        entry["count"] = int(stats_list[idx].get("count", 0))
+                        st = stats_list[idx]
+                        for k in ("parser", "candidates", "count", "filtered_intra",
+                                  "deduplicated", "unmatched", "coverage_pct", "balanced", "note"):
+                            if k in st:
+                                entry[k] = st[k]
 
                 payload = json.loads(self.state_json_path.read_text(encoding="utf-8"))
                 payload["links"] = {k: f"/download/{Path(p).name}" for k, p in res.files.items()}
@@ -305,9 +321,20 @@ def create_app(layout: str, nets: str | Sequence[str], rules: str, out: str) -> 
 
     @app.get("/api/inputs")
     def api_inputs():
-        """返回当前已加载的布置图与所有配线表文件清单（含各表解析线缆数）。"""
+        """返回当前已加载的布置图与所有配线表文件清单（含完整性对账指标）。"""
         return JSONResponse(
             content=app_state.inputs_summary(),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/reconciliation")
+    def api_reconciliation():
+        """返回最新一次计算的配线解析完整性对账汇总与未识别明细。"""
+        payload = app_state.payload or {}
+        rec = payload.get("reconciliation") or {}
+        audit_link = (payload.get("links") or {}).get("audit_xlsx", "")
+        return JSONResponse(
+            content={"reconciliation": rec, "audit_download": audit_link},
             headers={"Cache-Control": "no-store"},
         )
 

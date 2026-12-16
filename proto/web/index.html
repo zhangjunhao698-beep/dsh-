@@ -973,23 +973,69 @@ el("btnRules").onclick=()=>openRulesModal();
 function renderLoadedInputsHtml(inp){
   const layoutName=(inp&&inp.layout)||"—";
   const list=(inp&&inp.nets_files)||[];
-  const rows=list.length?list.map(it=>`
-    <tr>
-      <td><code>${aiEscape(it.name)}</code></td>
-      <td style="width:76px;text-align:right">${it.count||0} 根</td>
-      <td style="width:72px;text-align:center">
-        <button style="padding:2px 8px;font-size:11px;color:#c92a2a;border-color:#ffc9c9"
+  const rows=list.length?list.map(it=>{
+    const cand=it.candidates||0, valid=it.count||0;
+    const filt=(it.filtered_intra||0)+(it.deduplicated||0);
+    const unm=it.unmatched||0;
+    const cov=(it.coverage_pct!==undefined)?Number(it.coverage_pct).toFixed(1)+"%":"100%";
+    const bal=it.balanced!==false;
+    const covColor=unm===0?"#2f9e44":(Number(it.coverage_pct||0)>=90?"#e67700":"#c92a2a");
+    return `<tr>
+      <td><code>${aiEscape(it.name)}</code>${it.note?`<div style="font-size:10.5px;color:#868e96">${aiEscape(it.note)}</div>`:""}</td>
+      <td style="text-align:right">${cand}</td>
+      <td style="text-align:right"><b>${valid}</b></td>
+      <td style="text-align:right;color:#868e96">${filt}</td>
+      <td style="text-align:right;color:${unm?"#c92a2a":"#868e96"}">${unm}</td>
+      <td style="text-align:right;font-weight:600;color:${covColor}" title="${bal?"数量守恒":"存在差额"}">${cov} ${bal?"✓":"!"}</td>
+      <td style="width:64px;text-align:center">
+        <button style="padding:2px 7px;font-size:11px;color:#c92a2a;border-color:#ffc9c9"
           ${list.length<=1?'disabled title="至少需保留 1 份配线表"':''}
           onclick="removeNetFile('${aiEscape(it.id)}')">移除</button>
       </td>
-    </tr>`).join("")
-    :'<tr><td colspan="3" style="color:#868e96">暂无配线表</td></tr>';
+    </tr>`;
+  }).join("")
+    :'<tr><td colspan="7" style="color:#868e96">暂无配线表</td></tr>';
   return `<div style="margin-top:16px;padding-top:12px;border-top:1px solid #dee2e6">
-    <h4 style="margin:0 0 6px">当前已加载工程输入</h4>
+    <h4 style="margin:0 0 6px">当前已加载工程输入（自动完整性对账）</h4>
     <div style="font-size:12px;margin-bottom:8px"><b>机房布置图：</b><code>${aiEscape(layoutName)}</code></div>
-    <table><thead><tr><th>已加载配线表（共 ${list.length} 份，自动合并去重）</th><th style="text-align:right">有效线缆</th><th style="text-align:center">操作</th></tr></thead>
+    <table><thead><tr>
+      <th>配线表（共 ${list.length} 份）</th>
+      <th style="text-align:right">候选</th>
+      <th style="text-align:right">入网</th>
+      <th style="text-align:right">过滤/去重</th>
+      <th style="text-align:right">未识别</th>
+      <th style="text-align:right">完整率</th>
+      <th style="text-align:center">操作</th>
+    </tr></thead>
     <tbody>${rows}</tbody></table>
   </div>`;
+}
+
+function renderReconciliationTabHtml(rec, auditLink){
+  if(!rec||!Object.keys(rec).length){
+    return '<p style="color:#868e96">暂无对账数据，请先点击「重新计算」。</p>';
+  }
+  const bal=rec.all_balanced;
+  const badge=bal
+    ?'<span class="pill" style="background:#ebfbee;color:#2f9e44;font-weight:600">✔ 全部文件数量守恒（零静默丢失）</span>'
+    :'<span class="pill hard">✕ 存在数量差额，请核查</span>';
+  const dlBtn=auditLink
+    ?`<a href="${aiEscape(auditLink)}" style="display:inline-block;margin-left:10px;font-size:12px;color:#1971c2;text-decoration:underline">下载《配线解析对账报告.xlsx》</a>`
+    :'';
+  const catCn={skipped_external:"外部设备引入",unmatched_cabinet:"柜体未匹配",unmatched_terminal:"端子无效/越界",parse_error:"格式/空值异常"};
+  const unmItems=rec.unmatched_items||[];
+  const unmTable=unmItems.length
+    ?`<table><thead><tr><th>#</th><th>来源文件</th><th>位置</th><th>原始标注</th><th>分类</th><th>原因说明</th></tr></thead><tbody>`
+      +unmItems.map((u,i)=>`<tr><td>${i+1}</td><td><code>${aiEscape(u.file)}</code></td><td>${aiEscape(u.location)}</td>
+        <td><code>${aiEscape(u.raw_text)}</code></td><td>${aiEscape(catCn[u.category]||u.category)}</td><td>${aiEscape(u.reason)}</td></tr>`).join("")
+      +`</tbody></table>`
+    :'<p style="color:#2f9e44">所有候选条目均已完整识别或合理过滤，未发现任何未识别项。</p>';
+  return `<div style="margin-bottom:10px">${badge}${dlBtn}</div>
+    <div style="padding:8px 10px;background:#f8f9fa;border:1px solid #dee2e6;border-radius:6px;font-size:12px;margin-bottom:12px">
+      <b>守恒核对公式：</b>${aiEscape(rec.formula||"")} ｜ <b>综合完整率：${rec.coverage_pct||100}%</b>
+    </div>
+    <h4>未识别与外部引入明细（共 ${rec.unmatched_total||0} 条${(rec.unmatched_total||0)>unmItems.length?"，仅展示前 "+unmItems.length+" 条":""}）</h4>
+    ${unmTable}`;
 }
 
 function syncUploadKindUI(){
@@ -1011,8 +1057,10 @@ function syncUploadKindUI(){
 
 async function openUploadModal(){
   let inp=(STATE&&STATE.inputs)||null;
+  let recData={reconciliation:(STATE&&STATE.reconciliation)||{},audit_download:(STATE&&STATE.links&&STATE.links.audit_xlsx)||""};
   try{inp=await fetch("/api/inputs").then(r=>r.json());}catch(_){}
-  const upHtml=`<p>支持一次上传多份配线表并自动合并去重（过滤同柜跳线、跨表重复连线与重号冲突）；解析失败会自动回滚到当前有效输入。</p>
+  try{recData=await fetch("/api/reconciliation").then(r=>r.json());}catch(_){}
+  const upHtml=`<p>支持一次上传多份配线表并自动合并去重（过滤同柜跳线、跨表重复连线与重号冲突），并逐文件执行数量守恒完整性对账。</p>
     <div style="display:flex;flex-direction:column;gap:11px;max-width:540px;margin-top:10px">
       <div><label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px">1. 选择输入类型</label>
         <select id="upKind" onchange="syncUploadKindUI()" style="width:100%;padding:6px 8px;border:1px solid #ced4da;border-radius:6px;font-size:12px">
@@ -1032,7 +1080,11 @@ async function openUploadModal(){
       </div>
     </div>
     <div id="upLoadedBox">${renderLoadedInputsHtml(inp)}</div>`;
-  openModal("上传与管理工程输入文件",[{name:"多文件上传",html:upHtml}]);
+  const recHtml=renderReconciliationTabHtml(recData.reconciliation, recData.audit_download);
+  openModal("上传与完整性对账",[
+    {name:"多文件上传与汇总",html:upHtml},
+    {name:`解析对账与未识别明细 (${(recData.reconciliation&&recData.reconciliation.unmatched_total)||0})`,html:recHtml}
+  ]);
   syncUploadKindUI();
 }
 
@@ -1058,6 +1110,12 @@ async function doUploadFile(){
       render(j);
       const box=el("upLoadedBox");
       if(box&&j.inputs)box.innerHTML=renderLoadedInputsHtml(j.inputs);
+      if(window._tabs&&window._tabs[1]&&j.reconciliation){
+        const al=(j.links&&j.links.audit_xlsx)||"";
+        window._tabs[1].html=renderReconciliationTabHtml(j.reconciliation,al);
+        const tabBtn=el("mTabs")&&el("mTabs").children[1];
+        if(tabBtn)tabBtn.textContent=`解析对账与未识别明细 (${j.reconciliation.unmatched_total||0})`;
+      }
       el("upFile").value="";
       msg.style.color="#2f9e44";
       msg.textContent=`已成功加载 ${files.length} 个文件并完成重算`;
@@ -1083,6 +1141,12 @@ async function removeNetFile(fileId){
       render(j);
       const box=el("upLoadedBox");
       if(box&&j.inputs)box.innerHTML=renderLoadedInputsHtml(j.inputs);
+      if(window._tabs&&window._tabs[1]&&j.reconciliation){
+        const al=(j.links&&j.links.audit_xlsx)||"";
+        window._tabs[1].html=renderReconciliationTabHtml(j.reconciliation,al);
+        const tabBtn=el("mTabs")&&el("mTabs").children[1];
+        if(tabBtn)tabBtn.textContent=`解析对账与未识别明细 (${j.reconciliation.unmatched_total||0})`;
+      }
       if(msg){msg.style.color="#2f9e44";msg.textContent="已移除该配线表并完成重算";}
     }
   }catch(err){
